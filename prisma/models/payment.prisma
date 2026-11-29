@@ -60,6 +60,7 @@ model Payment {
   // still enforce referential integrity per purchase type.
   coinTransactionId BigInt? @unique @map("coin_transaction_id")
   subscriptionId    BigInt? @map("subscription_id")
+  rechargePlanId    Int?    @map("recharge_plan_id") @db.SmallInt
 
   // Set at order-initiation time for type = coin_purchase, BEFORE any
   // CoinTransaction exists -- the webhook handler needs to know which
@@ -80,6 +81,7 @@ model Payment {
   user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   coinTransaction CoinTransaction?  @relation(fields: [coinTransactionId], references: [id])
   subscription    UserSubscription? @relation(fields: [subscriptionId], references: [id])
+  rechargePlan    SubscriptionPlan? @relation(fields: [rechargePlanId], references: [id])
   coinPackage     CoinPackage?      @relation(fields: [coinPackageId], references: [id])
 
   refunds     Refund[]
@@ -89,6 +91,7 @@ model Payment {
   @@index([status])
   @@index([gateway])
   @@index([type])
+  @@index([rechargePlanId])
   @@map("payments")
 }
 

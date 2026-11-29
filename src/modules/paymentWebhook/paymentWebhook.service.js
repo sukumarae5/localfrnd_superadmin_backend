@@ -1,6 +1,7 @@
 const paymentsService = require("../payments/payments.service");
 const paymentLogsService = require("../paymentLogs/paymentLogs.service");
 const coinTransactionService = require("../coinTransaction/coinTransaction.service");
+const userPlanPurchaseService = require("../userPlanPurchase/userPlanPurchase.service");
 const { prisma } = require("../../config/database");
 
 // Razorpay payment methods -> this project's PaymentMethod enum
@@ -129,6 +130,12 @@ logged as "not_handled" for manual reconciliation rather than silently
 dropped.
 */
 async function handleCaptured(matchedPayment, paymentEntity) {
+  // Recharge Plan payment verification and webhook fulfilment share the
+  // same idempotent transaction. It verifies captured amount/order again.
+  if (matchedPayment.type === "subscription" && matchedPayment.rechargePlanId) {
+    return userPlanPurchaseService.fulfilPlanPayment(matchedPayment, paymentEntity);
+  }
+
   const updated = await paymentsService.markPaymentResult(matchedPayment.id, {
     status: "success",
     gatewayRef: paymentEntity?.id,
@@ -136,6 +143,8 @@ async function handleCaptured(matchedPayment, paymentEntity) {
     paymentMethod: mapPaymentMethod(paymentEntity?.method),
   });
 
+  // Legacy CoinPackage payments are retained only to reconcile historical
+  // in-flight orders. No new CoinPackage orders are created by the app.
   if (matchedPayment.type === "coin_purchase" && matchedPayment.coinPackageId) {
     const { transaction } = await coinTransactionService.completePurchase({
       userId: matchedPayment.userId,
@@ -145,10 +154,8 @@ async function handleCaptured(matchedPayment, paymentEntity) {
       paymentOrderId: matchedPayment.orderId,
       paymentMethod: mapPaymentMethod(paymentEntity?.method),
     });
-
     await paymentsService.linkCoinTransaction(matchedPayment.id, transaction.id);
   }
-
   return updated;
 }
 
