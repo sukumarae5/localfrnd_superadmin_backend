@@ -42,7 +42,7 @@ model User {
   interests              UserInterest[]
   languages              UserLanguage[]
   userLifestyles         UserLifestyle[]
-  photos UserPhoto[]
+  photos                 UserPhoto[]
   subscriptions          UserSubscription[]
   statusHistory          UserStatusHistory[]
   adminNotes             AdminNote[]

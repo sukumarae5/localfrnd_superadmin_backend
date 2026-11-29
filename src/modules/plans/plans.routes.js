@@ -15,7 +15,6 @@ const {
   updatePlanSchema,
   setPlanActiveSchema,
   listPlansQuerySchema,
-  purchasePlanSchema,
   refundPurchaseSchema,
   assignSubscriptionSchema,
   listSubscriptionsQuerySchema,
@@ -40,6 +39,13 @@ router.get(
   controller.list
 );
 
+// Dashboard
+router.get(
+  "/dashboard",
+  authenticate,
+  controller.dashboard
+);
+
 // Get one plan
 router.get(
   "/:publicId",
@@ -59,23 +65,8 @@ router.post(
 // Admin authentication required
 // ==========================================
 
-// Dashboard
-router.get(
-  "/dashboard",
-  authenticate,
-  controller.dashboard
-);
-
-// Purchases
-// NOTE: This currently retains admin authentication.
-// Replace it with your mobile-user authentication middleware
-// when you integrate the app's purchase flow.
-router.post(
-  "/purchases",
-  authenticate,
-  validate(purchasePlanSchema),
-  controller.purchase
-);
+// Recharge Plan purchases are handled only by /user/plans/purchase/*
+// after Razorpay verification. No direct-credit purchase endpoint here.
 
 // Refund purchase
 router.post(

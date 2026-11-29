@@ -136,6 +136,7 @@ async function recordInitiatedPayment({
   coinPackageId,
   coinTransactionId,
   subscriptionId,
+  rechargePlanId,
 }) {
   return repo.create({
     userId: BigInt(userId),
@@ -150,6 +151,7 @@ async function recordInitiatedPayment({
     coinPackageId: coinPackageId ? Number(coinPackageId) : null,
     coinTransactionId: coinTransactionId ? BigInt(coinTransactionId) : null,
     subscriptionId: subscriptionId ? BigInt(subscriptionId) : null,
+    rechargePlanId: rechargePlanId ? Number(rechargePlanId) : null,
   });
 }
 

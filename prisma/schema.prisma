@@ -27,7 +27,6 @@ enum UserStatus {
   @@map("user_status")
 }
 
-
 model UserPhoto {
   id                 BigInt   @id @default(autoincrement())
   publicId           String   @unique @default(uuid())
@@ -41,7 +40,6 @@ model UserPhoto {
 
   @@index([userId])
 }
-
 
 enum VerificationStatus {
   unverified
@@ -366,6 +364,7 @@ model SubscriptionPlan {
 
   users             User[]
   userSubscriptions UserSubscription[]
+  payments          Payment[]
   auditLogs         RechargePlanAuditLog[]
 
   @@index([isActive, isDraft])
