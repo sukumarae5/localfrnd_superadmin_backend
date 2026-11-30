@@ -60,6 +60,7 @@ const userPhotoRoutes = require("../modules/userPhoto/userPhoto.routes");
 const lifestyleRoutes = require("../modules/lifestyle/lifestyle.routes");
 
 const userLifestyleRoutes = require("../modules/userLifestyle/userLifestyle.routes");
+const likeMindedRoutes = require("../modules/likeMinded/likeMinded.routes");
 
 const cmsRoutes = require("../modules/cms/cms.routes");
 const cmsPublicRoutes = require("../modules/cms/cms.public.routes");
@@ -140,6 +141,7 @@ router.use("/admin/lifestyle-categories", lifestyleCategoryRoutes);
 router.use("/admin/lifestyles", lifestyleRoutes);
 
 router.use("/user-lifestyles", userLifestyleRoutes);
+router.use("/like-minded", likeMindedRoutes);
 
 // CMS: About Us / Privacy Policy / Terms & Conditions / Contact Us page content
 router.use("/admin/cms", cmsRoutes);
