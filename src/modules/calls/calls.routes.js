@@ -7,13 +7,25 @@ const { authenticateRJ } = require("../../middleware/rjAuth.middleware");
 const { authenticateUser } = require("../../middleware/Userauth.middleware");
 const { ADMIN_ROLES } = require("../../constants");
 const {
-  startCallSchema, endCallSchema, sessionRefSchema, availableRJsQuerySchema, listCallsQuerySchema,
-  historyQuerySchema, counterpartUserIdParamSchema,
+  startCallSchema,
+  endCallSchema,
+  sessionRefSchema,
+  availableRJsQuerySchema,
+  listCallsQuerySchema,
+  historyQuerySchema,
+  counterpartUserIdParamSchema,
+  rjAvailabilitySchema,
 } = require("./calls.validation");
+
 
 // Mounted at /rj/calls
 const rjCallsRouter = express.Router();
 rjCallsRouter.use(authenticateRJ);
+rjCallsRouter.patch(
+  "/availability",
+  validate(rjAvailabilitySchema),
+  controller.rjUpdateAvailability
+);
 rjCallsRouter.post("/search", validate(startCallSchema), controller.rjStartSearch);
 rjCallsRouter.post("/search/cancel", controller.rjCancelSearch);
 rjCallsRouter.get("/active", controller.rjActiveCall);

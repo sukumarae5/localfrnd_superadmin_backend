@@ -14,7 +14,7 @@ const sessionRefSchema = Joi.object({
 });
 
 const availableRJsQuerySchema = Joi.object({
-  callType: Joi.string().valid(...CALL_TYPES).optional(),
+  callType: Joi.string().valid(...CALL_TYPES).required(),
   city: Joi.string().trim().max(100).optional(),
   state: Joi.string().trim().max(100).optional(),
   country: Joi.string().trim().max(100).optional(),
@@ -47,7 +47,12 @@ const counterpartUserIdParamSchema = Joi.object({
   counterpartUserId: Joi.number().integer().positive().required(),
 });
 
+const rjAvailabilitySchema = Joi.object({
+  callType: Joi.string().valid(...CALL_TYPES).allow(null).required(),
+});
+
 module.exports = {
   startCallSchema, endCallSchema, sessionRefSchema, availableRJsQuerySchema,
-  qualitySchema, listCallsQuerySchema, historyQuerySchema, counterpartUserIdParamSchema,
+  qualitySchema, listCallsQuerySchema, historyQuerySchema, counterpartUserIdParamSchema, rjAvailabilitySchema,
+
 };

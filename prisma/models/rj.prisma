@@ -38,6 +38,7 @@ model RJ {
 
   tier               RJTier             @default(silver)
   status             RJStatus           @default(offline)
+  availableCallType  CallType?          @map("available_call_type")
   verificationStatus VerificationStatus @default(unverified) @map("verification_status")
   verifiedAt         DateTime?          @map("verified_at")
   verifiedById       BigInt?            @map("verified_by")
@@ -84,6 +85,7 @@ model RJ {
   interests       RJInterest[]
 
   @@index([status])
+  @@index([status, availableCallType])
   @@index([verificationStatus])
   @@index([tier])
   @@map("rjs")

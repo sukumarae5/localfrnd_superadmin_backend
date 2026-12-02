@@ -11,6 +11,54 @@ function findAvailableRJ(rjId) {
   });
 }
 
+async function updateRJCallAvailability(rjId, callType) {
+  return prisma.$transaction(async (tx) => {
+    const rj = await tx.rJ.findUnique({
+      where: { id: BigInt(rjId) },
+      select: {
+        id: true,
+        status: true,
+        deletedAt: true,
+        availableCallType: true,
+      },
+    });
+
+    if (!rj || rj.deletedAt) {
+      throw new Error("RJ_NOT_FOUND");
+    }
+
+    if (rj.status === "offline") {
+      throw new Error("RJ_OFFLINE");
+    }
+
+    const activeSession = await tx.rJCallSession.findFirst({
+      where: {
+        rjId: BigInt(rjId),
+        status: { in: ["ringing", "ongoing"] },
+      },
+      select: { id: true },
+    });
+
+    if (activeSession) {
+      throw new Error("RJ_ALREADY_ON_CALL");
+    }
+
+    return tx.rJ.update({
+      where: { id: BigInt(rjId) },
+      data: {
+        status: "online",
+        availableCallType: callType,
+        lastActiveAt: new Date(),
+      },
+      select: {
+        id: true,
+        status: true,
+        availableCallType: true,
+      },
+    });
+  });
+}
+
 function findUserBasic(userId) {
   return prisma.user.findUnique({
     where: { id: BigInt(userId) },
@@ -38,7 +86,10 @@ function findRJForCallTarget(rjId) {
   return prisma.rJ.findUnique({
     where: { id: BigInt(rjId) },
     select: {
-      id: true, status: true, deletedAt: true,
+id: true,
+status: true,
+availableCallType: true,
+deletedAt: true,
       user: { select: { id: true, fullName: true, avatarUrl: true, status: true, city: true, state: true, country: true } },
     },
   });
@@ -58,20 +109,58 @@ function findRJsLocationByIds(rjIds) {
 // online-RJ-listing convention (deletedAt: null, status != offline) from
 // status.repository.js — 'busy' (searching) still shows up here because a
 // search in progress does not block a direct call per the product rule.
-function listAvailableRJsForDirect({ callType, city, state, country, page, limit }) {
-  const where = { deletedAt: null, status: { in: ["online", "busy"] } };
-  if (city) where.user = { ...(where.user || {}), city: { equals: city, mode: "insensitive" } };
-  if (state) where.user = { ...(where.user || {}), state: { equals: state, mode: "insensitive" } };
-  if (country) where.user = { ...(where.user || {}), country: { equals: country, mode: "insensitive" } };
+function listAvailableRJsForDirect({
+  callType,
+  city,
+  state,
+  country,
+  page,
+  limit,
+}) {
+  const where = {
+    deletedAt: null,
+    status: "online",
+    availableCallType: callType,
+    user: {
+      status: "active",
+      deletedAt: null,
+    },
+  };
+
+  if (city) {
+    where.user.city = { equals: city, mode: "insensitive" };
+  }
+
+  if (state) {
+    where.user.state = { equals: state, mode: "insensitive" };
+  }
+
+  if (country) {
+    where.user.country = { equals: country, mode: "insensitive" };
+  }
 
   const skip = (page - 1) * limit;
 
   return prisma.$transaction([
     prisma.rJ.findMany({
-      where, skip, take: limit, orderBy: { lastActiveAt: "desc" },
+      where,
+      skip,
+      take: limit,
+      orderBy: { lastActiveAt: "desc" },
       select: {
-        id: true, status: true, avgRating: true,
-        user: { select: { fullName: true, avatarUrl: true, city: true, state: true, country: true } },
+        id: true,
+        status: true,
+        availableCallType: true,
+        avgRating: true,
+        user: {
+          select: {
+            fullName: true,
+            avatarUrl: true,
+            city: true,
+            state: true,
+            country: true,
+          },
+        },
       },
     }),
     prisma.rJ.count({ where }),
@@ -379,7 +468,7 @@ function listRJHistoryWithUser(rjId, userId, { page, limit }) {
 }
 
 module.exports = {
-  findAvailableRJ, findUserBasic, findUserLocation, findRJBasic, findRJForCallTarget, findRJsLocationByIds,
+  findAvailableRJ, updateRJCallAvailability, findUserBasic, findUserLocation, findRJBasic, findRJForCallTarget, findRJsLocationByIds,
   listAvailableRJsForDirect, findActiveSessionForUser, findActiveSessionForRJ,
   findActiveOrRingingSessionForUser, findActiveOrRingingSessionForRJ,
   findSessionByPublicId, findSessionById, createSession, createRingingSession,
