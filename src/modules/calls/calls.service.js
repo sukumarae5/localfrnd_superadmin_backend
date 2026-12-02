@@ -41,37 +41,37 @@ async function assertUserCanStartCall(userId, callType) {
 // ---- RJ side ----
 
 async function updateRJCallAvailability(rjId, callType) {
-  try {
-    // Clean up the previous queue-based search if one exists.
-    const searching = await queue.isSearching("rj", rjId);
+  // Remove the RJ from any previous random-search queue.
+  const searching = await queue.isSearching("rj", rjId);
 
-    if (searching) {
-      await queue.cancelWaiting("rj", rjId, searching);
-    }
-
-    const rj = await repo.updateRJCallAvailability(rjId, callType);
-
-    return {
-      rjId: rj.id.toString(),
-      status: rj.status,
-      availableCallType: rj.availableCallType,
-      isAvailable: Boolean(rj.availableCallType),
-    };
-  } catch (err) {
-    if (err.message === "RJ_NOT_FOUND") {
-      throw new ApiError(HTTP_STATUS.NOT_FOUND, "RJ not found");
-    }
-
-    if (err.message === "RJ_OFFLINE") {
-      throw new ApiError(HTTP_STATUS.CONFLICT, "You must be online to enable call availability");
-    }
-
-    if (err.message === "RJ_ALREADY_ON_CALL") {
-      throw new ApiError(HTTP_STATUS.CONFLICT, "You cannot change availability during a call", CALL_ERRORS.ALREADY_ON_CALL);
-    }
-
-    throw err;
+  if (searching) {
+    await queue.cancelWaiting("rj", rjId, searching);
   }
+
+  // Save the RJ's selected availability.
+  const rj = await repo.updateRJCallAvailability(rjId, callType);
+
+  // Null means the RJ has disabled call availability.
+  if (!callType) {
+    return {
+      rjId: String(rjId),
+      status: rj.status,
+      availableCallType: null,
+      isAvailable: false,
+      matchingStatus: "disabled",
+    };
+  }
+
+  // Automatically join the random matching queue.
+  // This also matches an already-waiting male user.
+  const matching = await startRJSearch(rjId, callType);
+
+  return {
+  rjId: String(rjId),
+  availableCallType: callType,
+  isAvailable: true,
+  ...matching,
+};
 }
 
 
