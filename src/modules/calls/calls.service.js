@@ -74,15 +74,22 @@ async function updateRJCallAvailability(rjId, callType) {
 };
 }
 
-
 async function startRJSearch(rjId, callType) {
   return queue.withMatchLock(callType, async () => {
     const rj = await repo.findAvailableRJ(rjId);
 
     if (!rj || rj.deletedAt) {
+      throw new ApiError(HTTP_STATUS.NOT_FOUND, "RJ not found");
+    }
+
+    if (
+      rj.status === "offline" ||
+      rj.availableCallType !== callType
+    ) {
       throw new ApiError(
-        HTTP_STATUS.NOT_FOUND,
-        "RJ not found"
+        HTTP_STATUS.CONFLICT,
+        "RJ is not available for this call type",
+        CALL_ERRORS.RJ_NOT_AVAILABLE
       );
     }
 
@@ -101,11 +108,7 @@ async function startRJSearch(rjId, callType) {
     }
 
     if (alreadySearching) {
-      await queue.cancelWaiting(
-        "rj",
-        rjId,
-        alreadySearching
-      );
+      await queue.cancelWaiting("rj", rjId, alreadySearching);
     }
 
     const matchedUserId =
@@ -120,11 +123,7 @@ async function startRJSearch(rjId, callType) {
           callMode: "random",
         });
       } catch (error) {
-        await queue.enqueueWaiting(
-          "user",
-          matchedUserId,
-          callType
-        );
+        await queue.enqueueWaiting("user", matchedUserId, callType);
         throw error;
       }
     }
@@ -140,7 +139,6 @@ async function startRJSearch(rjId, callType) {
     };
   });
 }
-
 
 async function cancelRJSearch(rjId) {
   const searching = await queue.isSearching("rj", rjId);
@@ -158,10 +156,7 @@ async function startUserRandomCall(userId, callType) {
     const user = await repo.findUserBasic(userId);
 
     if (!user || user.deletedAt) {
-      throw new ApiError(
-        HTTP_STATUS.NOT_FOUND,
-        "User not found"
-      );
+      throw new ApiError(HTTP_STATUS.NOT_FOUND, "User not found");
     }
 
     const activeOrRinging =
@@ -175,18 +170,11 @@ async function startUserRandomCall(userId, callType) {
       await queue.isSearching("user", userId);
 
     if (alreadySearching === callType) {
-      return {
-        status: "searching",
-        callType,
-      };
+      return { status: "searching", callType };
     }
 
     if (alreadySearching) {
-      await queue.cancelWaiting(
-        "user",
-        userId,
-        alreadySearching
-      );
+      await queue.cancelWaiting("user", userId, alreadySearching);
     }
 
     await assertUserCanStartCall(userId, callType);
@@ -196,6 +184,21 @@ async function startUserRandomCall(userId, callType) {
 
     if (matchedRjId) {
       try {
+        const rj = await repo.findAvailableRJ(matchedRjId);
+
+        const activeRJSession =
+          await repo.findActiveOrRingingSessionForRJ(matchedRjId);
+
+        if (
+          !rj ||
+          rj.deletedAt ||
+          rj.availableCallType !== callType ||
+          rj.status === "offline" ||
+          activeRJSession
+        ) {
+          throw new Error("RJ_NOT_AVAILABLE");
+        }
+
         return await matchAndCreateSession({
           rjId: matchedRjId,
           userId: user.id,
@@ -203,20 +206,26 @@ async function startUserRandomCall(userId, callType) {
           callMode: "random",
         });
       } catch (error) {
-        await queue.enqueueWaiting(
-          "rj",
-          matchedRjId,
-          callType
-        );
-        throw error;
+        const rj = await repo.findAvailableRJ(matchedRjId);
+        const active = await repo.findActiveOrRingingSessionForRJ(matchedRjId);
+
+        if (
+          rj &&
+          !rj.deletedAt &&
+          rj.availableCallType === callType &&
+          rj.status !== "offline" &&
+          !active
+        ) {
+          await queue.enqueueWaiting("rj", matchedRjId, callType);
+        }
+
+        if (error.message !== "RJ_NOT_AVAILABLE") {
+          throw error;
+        }
       }
     }
 
-    await queue.enqueueWaiting(
-      "user",
-      userId,
-      callType
-    );
+    await queue.enqueueWaiting("user", userId, callType);
 
     return {
       status: "searching",
@@ -236,82 +245,219 @@ async function cancelUserSearch(userId) {
 // ---- User: local ----
 
 async function startLocalCall(userId, callType) {
-  const user = await repo.findUserBasic(userId);
-  if (!user || user.deletedAt) throw new ApiError(HTTP_STATUS.NOT_FOUND, "User not found");
+  return queue.withMatchLock(callType, async () => {
+    const user = await repo.findUserBasic(userId);
 
-  const activeOrRinging = await repo.findActiveOrRingingSessionForUser(userId);
-  if (activeOrRinging) return serializeSession(activeOrRinging, { status: activeOrRinging.status });
+    if (!user || user.deletedAt) {
+      throw new ApiError(HTTP_STATUS.NOT_FOUND, "User not found");
+    }
 
-  await assertUserCanStartCall(userId, callType);
+    const activeOrRinging =
+      await repo.findActiveOrRingingSessionForUser(userId);
 
-  const userLoc = await repo.findUserLocation(userId);
+    if (activeOrRinging) {
+      return serializeSession(activeOrRinging);
+    }
 
-  for (const level of LOCAL_MATCH_LEVELS) {
-    const myValue = userLoc[level];
-    if (!myValue) continue;
+    await assertUserCanStartCall(userId, callType);
 
-    const candidateIds = await queue.peekWaitingOldestFirst("rj", callType);
-    if (candidateIds.length === 0) continue;
+    const userLoc = await repo.findUserLocation(userId);
 
-    const candidates = await repo.findRJsLocationByIds(candidateIds);
-    const byId = new Map(candidates.map((c) => [c.id.toString(), c]));
+    for (const level of LOCAL_MATCH_LEVELS) {
+      const myValue = userLoc?.[level];
 
-    for (const candidateId of candidateIds) {
-      const candidate = byId.get(candidateId);
-      if (!candidate) continue;
-      if (String(candidate.user[level] || "").toLowerCase() !== String(myValue).toLowerCase()) continue;
+      if (!myValue) continue;
 
-      const claimed = await queue.claimWaiting("rj", candidateId, callType);
-      if (claimed) {
-        return matchAndCreateSession({ rjId: candidateId, userId: user.id, callType, callMode: "local" });
+      const candidateIds =
+        await queue.peekWaitingOldestFirst("rj", callType);
+
+      if (!candidateIds.length) continue;
+
+      const candidates =
+        await repo.findRJsLocationByIds(candidateIds);
+
+      const byId = new Map(
+        candidates.map((candidate) => [
+          candidate.id.toString(),
+          candidate,
+        ])
+      );
+
+      for (const candidateId of candidateIds) {
+        const candidate = byId.get(candidateId);
+
+        if (!candidate) continue;
+
+        if (
+          String(candidate.user?.[level] || "").toLowerCase() !==
+          String(myValue).toLowerCase()
+        ) {
+          continue;
+        }
+
+        const claimed = await queue.claimWaiting(
+          "rj",
+          candidateId,
+          callType
+        );
+
+        if (!claimed) continue;
+
+        try {
+          const rj = await repo.findAvailableRJ(candidateId);
+
+          const active =
+            await repo.findActiveOrRingingSessionForRJ(candidateId);
+
+          if (
+            !rj ||
+            rj.deletedAt ||
+            rj.availableCallType !== callType ||
+            rj.status === "offline" ||
+            active
+          ) {
+            continue;
+          }
+
+          return await matchAndCreateSession({
+            rjId: candidateId,
+            userId: user.id,
+            callType,
+            callMode: "local",
+          });
+        } catch (error) {
+          const rj = await repo.findAvailableRJ(candidateId);
+          const active =
+            await repo.findActiveOrRingingSessionForRJ(candidateId);
+
+          if (
+            rj &&
+            !rj.deletedAt &&
+            rj.availableCallType === callType &&
+            rj.status !== "offline" &&
+            !active
+          ) {
+            await queue.enqueueWaiting("rj", candidateId, callType);
+          }
+
+          throw error;
+        }
       }
     }
-  }
 
-  throw new ApiError(HTTP_STATUS.NOT_FOUND, "No RJ available in your area right now", CALL_ERRORS.NO_LOCAL_MATCH);
+    throw new ApiError(
+      HTTP_STATUS.NOT_FOUND,
+      "No RJ available in your area right now",
+      CALL_ERRORS.NO_LOCAL_MATCH
+    );
+  });
 }
 
 // ---- User: direct ----
 
 async function startDirectCall(userId, rjId, callType) {
-  const user = await repo.findUserBasic(userId);
-  if (!user || user.deletedAt) throw new ApiError(HTTP_STATUS.NOT_FOUND, "User not found");
+  return queue.withMatchLock(callType, async () => {
+    const user = await repo.findUserBasic(userId);
 
-  const activeOrRinging = await repo.findActiveOrRingingSessionForUser(userId);
-  if (activeOrRinging) return serializeSession(activeOrRinging, { status: activeOrRinging.status });
+    if (!user || user.deletedAt) {
+      throw new ApiError(HTTP_STATUS.NOT_FOUND, "User not found");
+    }
 
-  const rj = await repo.findRJForCallTarget(rjId);
-  if (
-  !rj ||
-  rj.deletedAt ||
-  rj.status !== "online" ||
-  rj.availableCallType !== callType
-) {
-  throw new ApiError(
-    HTTP_STATUS.CONFLICT,
-    `This RJ is not available for ${callType} calls`,
-    CALL_ERRORS.RJ_NOT_AVAILABLE
-  );
-}
-  const rjActiveOrRinging = await repo.findActiveOrRingingSessionForRJ(rjId);
-  if (rjActiveOrRinging) {
-    throw new ApiError(HTTP_STATUS.CONFLICT, "This RJ is not available right now", CALL_ERRORS.RJ_NOT_AVAILABLE);
-  }
+    const userSession =
+      await repo.findActiveOrRingingSessionForUser(userId);
 
-  await assertUserCanStartCall(userId, callType);
+    if (userSession) {
+      return serializeSession(userSession);
+    }
 
-  const session = await repo.createRingingSession({
-    rjId, userId, callType, callMode: "direct",
-    coinRatePerMinute: CALL_RATES[callType], rjEarnRatePerMinute: RJ_EARN_RATE_PER_MINUTE,
+    const rj = await repo.findRJForCallTarget(rjId);
+
+    if (
+      !rj ||
+      rj.deletedAt ||
+      !["online", "busy"].includes(rj.status) ||
+      rj.availableCallType !== callType ||
+      rj.user?.status !== "active"
+    ) {
+      throw new ApiError(
+        HTTP_STATUS.CONFLICT,
+        `This RJ is not available for ${callType} calls`,
+        CALL_ERRORS.RJ_NOT_AVAILABLE
+      );
+    }
+
+    const rjSession =
+      await repo.findActiveOrRingingSessionForRJ(rjId);
+
+    if (rjSession) {
+      throw new ApiError(
+        HTTP_STATUS.CONFLICT,
+        "This RJ is not available right now",
+        CALL_ERRORS.RJ_NOT_AVAILABLE
+      );
+    }
+
+    const rate = await assertUserCanStartCall(userId, callType);
+
+    const searching = await queue.isSearching("rj", rjId);
+
+    if (searching) {
+      await queue.cancelWaiting("rj", rjId, searching);
+    }
+
+    let session;
+
+    try {
+      session = await repo.createRingingSession({
+        rjId,
+        userId,
+        callType,
+        callMode: "direct",
+        coinRatePerMinute: rate,
+        rjEarnRatePerMinute: RJ_EARN_RATE_PER_MINUTE,
+      });
+    } catch (error) {
+      // Restore random availability if creation failed.
+      const currentRJ = await repo.findAvailableRJ(rjId);
+
+      if (
+        searching &&
+        currentRJ &&
+        !currentRJ.deletedAt &&
+        currentRJ.availableCallType === searching
+      ) {
+        await startRJSearch(rjId, searching);
+      }
+
+      if (
+        error.message === "RJ_ALREADY_ON_CALL" ||
+        error.message === "RJ_NOT_AVAILABLE"
+      ) {
+        throw new ApiError(
+          HTTP_STATUS.CONFLICT,
+          "This RJ is no longer available",
+          CALL_ERRORS.RJ_NOT_AVAILABLE
+        );
+      }
+
+      throw error;
+    }
+
+    io().to(`rj:${rjId}`).emit("call:incoming", {
+      sessionPublicId: session.publicId,
+      callType,
+      callMode: "direct",
+      caller: {
+        userId: String(userId),
+        name: user.fullName,
+        avatarUrl: user.avatarUrl,
+      },
+    });
+
+    armRingTimeout(session.publicId, session.id, rjId, userId);
+
+    return serializeSession(session, { status: "ringing" });
   });
-
-  io().to(`rj:${rjId}`).emit("call:incoming", {
-    sessionPublicId: session.publicId, callType, callMode: "direct",
-    caller: { userId: String(userId), name: user.fullName, avatarUrl: user.avatarUrl },
-  });
-
-  armRingTimeout(session.publicId, session.id, rjId, userId);
-  return serializeSession(session, { status: "ringing" });
 }
 
 function armRingTimeout(sessionPublicId, sessionId, rjId, userId) {
@@ -326,6 +472,7 @@ function armRingTimeout(sessionPublicId, sessionId, rjId, userId) {
 
       io().to(`user:${userId}`).emit("call:missed", { sessionPublicId, reason: END_REASONS.RING_TIMEOUT });
       io().to(`rj:${rjId}`).emit("call:missed", { sessionPublicId, reason: END_REASONS.RING_TIMEOUT });
+   await restoreRJAfterRinging(rjId);
     } catch (err) {
       console.error(`ring timeout handling failed for ${sessionPublicId}:`, err.message);
     }
@@ -337,6 +484,21 @@ function armRingTimeout(sessionPublicId, sessionId, rjId, userId) {
 function clearRingTimeout(sessionPublicId) {
   const timer = ringTimers.get(sessionPublicId);
   if (timer) { clearTimeout(timer); ringTimers.delete(sessionPublicId); }
+}
+
+async function restoreRJAfterRinging(rjId) {
+  const rj = await repo.findAvailableRJ(rjId);
+
+  if (
+    !rj ||
+    rj.deletedAt ||
+    rj.status === "offline" ||
+    !rj.availableCallType
+  ) {
+    return;
+  }
+
+  await startRJSearch(rjId, rj.availableCallType);
 }
 
 async function acceptDirectCall(rjId, sessionPublicId) {
@@ -389,7 +551,9 @@ async function rejectDirectCall(rjId, sessionPublicId) {
   if (!ended) throw new ApiError(HTTP_STATUS.CONFLICT, "This call is no longer ringing", CALL_ERRORS.SESSION_NOT_RINGING);
 
   io().to(`user:${session.userId}`).emit("call:rejected", { sessionPublicId });
+  await restoreRJAfterRinging(rjId);
   return serializeSession(ended, { status: "rejected" });
+
 }
 
 async function cancelRingingCall(userId, sessionPublicId) {
@@ -403,6 +567,7 @@ async function cancelRingingCall(userId, sessionPublicId) {
   if (!ended) throw new ApiError(HTTP_STATUS.CONFLICT, "This call is no longer ringing", CALL_ERRORS.SESSION_NOT_RINGING);
 
   io().to(`rj:${session.rjId}`).emit("call:cancelled", { sessionPublicId });
+  await restoreRJAfterRinging(session.rjId);
   return serializeSession(ended, { status: "cancelled" });
 }
 
@@ -445,7 +610,7 @@ async function endCall(sessionPublicId, endedBy, reason = END_REASONS.USER_HANGU
 
   io().to(`user:${session.userId}`).emit("call:ended", { sessionPublicId, endedBy, reason, durationSecs });
   io().to(`rj:${session.rjId}`).emit("call:ended", { sessionPublicId, endedBy, reason, durationSecs });
-
+await restoreRJAfterRinging(session.rjId);
   return serializeSession(ended, { durationSecs, endReason: reason });
 }
 
@@ -621,5 +786,5 @@ module.exports = {
   startDirectCall, acceptDirectCall, rejectDirectCall, cancelRingingCall, getActiveCall, endCall,
   matchAndCreateSession, listAvailableRJs, adminListCalls, adminGetCallDetail, adminForceEndCall,
   listUserCallHistory, listRJCallHistory, listUserRecentContacts, listRJRecentContacts,
-  listUserHistoryWithRJ, listRJHistoryWithUser,
+  listUserHistoryWithRJ, listRJHistoryWithUser, restoreRJAfterRinging,
 };
