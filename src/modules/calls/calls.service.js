@@ -74,28 +74,73 @@ async function updateRJCallAvailability(rjId, callType) {
   }
 }
 
+
 async function startRJSearch(rjId, callType) {
-  const rj = await repo.findAvailableRJ(rjId);
-  if (!rj || rj.deletedAt) throw new ApiError(HTTP_STATUS.NOT_FOUND, "RJ not found");
+  return queue.withMatchLock(callType, async () => {
+    const rj = await repo.findAvailableRJ(rjId);
 
-  const activeOrRinging = await repo.findActiveOrRingingSessionForRJ(rjId);
-  if (activeOrRinging) return serializeSession(activeOrRinging, { status: activeOrRinging.status });
+    if (!rj || rj.deletedAt) {
+      throw new ApiError(
+        HTTP_STATUS.NOT_FOUND,
+        "RJ not found"
+      );
+    }
 
-  const alreadySearching = await queue.isSearching("rj", rjId);
-  if (alreadySearching === callType) return { status: "searching", callType };
-  if (alreadySearching && alreadySearching !== callType) {
-    await queue.cancelWaiting("rj", rjId, alreadySearching);
-  }
+    const activeOrRinging =
+      await repo.findActiveOrRingingSessionForRJ(rjId);
 
-  const matchedUserId = await queue.dequeueWaiting("user", callType);
-  if (matchedUserId) {
-    return matchAndCreateSession({ rjId: rj.id, userId: matchedUserId, callType, callMode: "random" });
-  }
+    if (activeOrRinging) {
+      return serializeSession(activeOrRinging);
+    }
 
-  await queue.enqueueWaiting("rj", rjId, callType);
-  await require("../rj/status/status.repository").updateRJPresence(rjId, "busy");
-  return { status: "searching", callType };
+    const alreadySearching =
+      await queue.isSearching("rj", rjId);
+
+    if (alreadySearching === callType) {
+      return { status: "searching", callType };
+    }
+
+    if (alreadySearching) {
+      await queue.cancelWaiting(
+        "rj",
+        rjId,
+        alreadySearching
+      );
+    }
+
+    const matchedUserId =
+      await queue.dequeueWaiting("user", callType);
+
+    if (matchedUserId) {
+      try {
+        return await matchAndCreateSession({
+          rjId: rj.id,
+          userId: matchedUserId,
+          callType,
+          callMode: "random",
+        });
+      } catch (error) {
+        await queue.enqueueWaiting(
+          "user",
+          matchedUserId,
+          callType
+        );
+        throw error;
+      }
+    }
+
+    await queue.enqueueWaiting("rj", rjId, callType);
+
+    await require("../rj/status/status.repository")
+      .updateRJPresence(rjId, "busy");
+
+    return {
+      status: "searching",
+      callType,
+    };
+  });
 }
+
 
 async function cancelRJSearch(rjId) {
   const searching = await queue.isSearching("rj", rjId);
@@ -107,29 +152,79 @@ async function cancelRJSearch(rjId) {
 
 // ---- User: random ----
 
+
 async function startUserRandomCall(userId, callType) {
-  const user = await repo.findUserBasic(userId);
-  if (!user || user.deletedAt) throw new ApiError(HTTP_STATUS.NOT_FOUND, "User not found");
+  return queue.withMatchLock(callType, async () => {
+    const user = await repo.findUserBasic(userId);
 
-  const activeOrRinging = await repo.findActiveOrRingingSessionForUser(userId);
-  if (activeOrRinging) return serializeSession(activeOrRinging, { status: activeOrRinging.status });
+    if (!user || user.deletedAt) {
+      throw new ApiError(
+        HTTP_STATUS.NOT_FOUND,
+        "User not found"
+      );
+    }
 
-  const alreadySearching = await queue.isSearching("user", userId);
-  if (alreadySearching === callType) return { status: "searching", callType };
-  if (alreadySearching && alreadySearching !== callType) {
-    await queue.cancelWaiting("user", userId, alreadySearching);
-  }
+    const activeOrRinging =
+      await repo.findActiveOrRingingSessionForUser(userId);
 
-  await assertUserCanStartCall(userId, callType);
+    if (activeOrRinging) {
+      return serializeSession(activeOrRinging);
+    }
 
-  const matchedRjId = await queue.dequeueWaiting("rj", callType);
-  if (matchedRjId) {
-    return matchAndCreateSession({ rjId: matchedRjId, userId: user.id, callType, callMode: "random" });
-  }
+    const alreadySearching =
+      await queue.isSearching("user", userId);
 
-  await queue.enqueueWaiting("user", userId, callType);
-  return { status: "searching", callType };
+    if (alreadySearching === callType) {
+      return {
+        status: "searching",
+        callType,
+      };
+    }
+
+    if (alreadySearching) {
+      await queue.cancelWaiting(
+        "user",
+        userId,
+        alreadySearching
+      );
+    }
+
+    await assertUserCanStartCall(userId, callType);
+
+    const matchedRjId =
+      await queue.dequeueWaiting("rj", callType);
+
+    if (matchedRjId) {
+      try {
+        return await matchAndCreateSession({
+          rjId: matchedRjId,
+          userId: user.id,
+          callType,
+          callMode: "random",
+        });
+      } catch (error) {
+        await queue.enqueueWaiting(
+          "rj",
+          matchedRjId,
+          callType
+        );
+        throw error;
+      }
+    }
+
+    await queue.enqueueWaiting(
+      "user",
+      userId,
+      callType
+    );
+
+    return {
+      status: "searching",
+      callType,
+    };
+  });
 }
+
 
 async function cancelUserSearch(userId) {
   const searching = await queue.isSearching("user", userId);
@@ -186,10 +281,18 @@ async function startDirectCall(userId, rjId, callType) {
   if (activeOrRinging) return serializeSession(activeOrRinging, { status: activeOrRinging.status });
 
   const rj = await repo.findRJForCallTarget(rjId);
-  if (!rj || rj.deletedAt) throw new ApiError(HTTP_STATUS.NOT_FOUND, "RJ not found");
-  if (rj.status === "offline" || rj.status === "on_call") {
-    throw new ApiError(HTTP_STATUS.CONFLICT, "This RJ is not available right now", CALL_ERRORS.RJ_NOT_AVAILABLE);
-  }
+  if (
+  !rj ||
+  rj.deletedAt ||
+  rj.status !== "online" ||
+  rj.availableCallType !== callType
+) {
+  throw new ApiError(
+    HTTP_STATUS.CONFLICT,
+    `This RJ is not available for ${callType} calls`,
+    CALL_ERRORS.RJ_NOT_AVAILABLE
+  );
+}
   const rjActiveOrRinging = await repo.findActiveOrRingingSessionForRJ(rjId);
   if (rjActiveOrRinging) {
     throw new ApiError(HTTP_STATUS.CONFLICT, "This RJ is not available right now", CALL_ERRORS.RJ_NOT_AVAILABLE);
