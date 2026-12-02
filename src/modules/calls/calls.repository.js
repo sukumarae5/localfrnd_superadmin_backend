@@ -7,7 +7,13 @@ const { prisma } = require("../../config/database");
 function findAvailableRJ(rjId) {
   return prisma.rJ.findUnique({
     where: { id: BigInt(rjId) },
-    select: { id: true, userId: true, status: true, deletedAt: true },
+    select: {
+      id: true,
+      userId: true,
+      status: true,
+      deletedAt: true,
+      availableCallType: true,
+    },
   });
 }
 
@@ -119,11 +125,16 @@ function listAvailableRJsForDirect({
 }) {
   const where = {
     deletedAt: null,
-    status: "online",
+    status: { in: ["online", "busy"] },
     availableCallType: callType,
     user: {
       status: "active",
       deletedAt: null,
+    },
+    callsAsRj: {
+      none: {
+        status: { in: ["ringing", "ongoing"] },
+      },
     },
   };
 
@@ -166,6 +177,7 @@ function listAvailableRJsForDirect({
     prisma.rJ.count({ where }),
   ]);
 }
+
 
 function findActiveSessionForUser(userId) {
   return prisma.rJCallSession.findFirst({ where: { userId: BigInt(userId), status: "ongoing" } });
@@ -269,9 +281,67 @@ async function createSession({ rjId, userId, callType, callMode, coinRatePerMinu
 // anyone has accepted — so a rejected/missed/cancelled direct call still
 // shows up in admin history (unlike random matching, which never creates a
 // row until both sides are actually connected).
-function createRingingSession({ rjId, userId, callType, callMode, coinRatePerMinute, rjEarnRatePerMinute }) {
-  return prisma.rJCallSession.create({
-    data: { rjId: BigInt(rjId), userId: BigInt(userId), status: "ringing", callType, callMode, coinRatePerMinute, rjEarnRatePerMinute },
+async function createRingingSession({
+  rjId,
+  userId,
+  callType,
+  callMode,
+  coinRatePerMinute,
+  rjEarnRatePerMinute,
+}) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.rJCallSession.findFirst({
+      where: {
+        rjId: BigInt(rjId),
+        status: { in: ["ringing", "ongoing"] },
+      },
+      select: { id: true },
+    });
+
+    if (existing) {
+      throw new Error("RJ_ALREADY_ON_CALL");
+    }
+
+    const rj = await tx.rJ.findUnique({
+      where: { id: BigInt(rjId) },
+      select: {
+        id: true,
+        status: true,
+        availableCallType: true,
+        deletedAt: true,
+      },
+    });
+
+    if (
+      !rj ||
+      rj.deletedAt ||
+      !["online", "busy"].includes(rj.status) ||
+      rj.availableCallType !== callType
+    ) {
+      throw new Error("RJ_NOT_AVAILABLE");
+    }
+
+    const session = await tx.rJCallSession.create({
+      data: {
+        rjId: BigInt(rjId),
+        userId: BigInt(userId),
+        status: "ringing",
+        callType,
+        callMode,
+        coinRatePerMinute,
+        rjEarnRatePerMinute,
+      },
+    });
+
+    await tx.rJ.update({
+      where: { id: BigInt(rjId) },
+      data: {
+        status: "busy",
+        lastActiveAt: new Date(),
+      },
+    });
+
+    return session;
   });
 }
 
@@ -298,13 +368,50 @@ async function acceptRingingSession(sessionId, rjId) {
 // still in 'ringing', so this can't stomp on a call that got accepted a
 // moment earlier.
 async function endRingingSession(sessionId, status, endReason) {
-  const affected = await prisma.$executeRaw`
-    UPDATE rj_call_sessions
-    SET status = ${status}::"call_status", ended_at = NOW(), duration_secs = 0, end_reason = ${endReason}
-    WHERE id = ${BigInt(sessionId)} AND status = 'ringing'
-  `;
-  if (affected === 0) return null; // already accepted/ended by the time this ran
-  return prisma.rJCallSession.findUnique({ where: { id: BigInt(sessionId) } });
+  return prisma.$transaction(async (tx) => {
+    const session = await tx.rJCallSession.findUnique({
+      where: { id: BigInt(sessionId) },
+      select: {
+        id: true,
+        rjId: true,
+        status: true,
+      },
+    });
+
+    if (!session || session.status !== "ringing") {
+      return null;
+    }
+
+    const affected = await tx.$executeRaw`
+      UPDATE rj_call_sessions
+      SET
+        status = ${status}::"call_status",
+        ended_at = NOW(),
+        duration_secs = 0,
+        end_reason = ${endReason}
+      WHERE id = ${BigInt(sessionId)}
+        AND status = 'ringing'
+    `;
+
+    if (affected === 0) {
+      return null;
+    }
+
+    await tx.rJ.updateMany({
+      where: {
+        id: session.rjId,
+        status: "busy",
+      },
+      data: {
+        status: "online",
+        lastActiveAt: new Date(),
+      },
+    });
+
+    return tx.rJCallSession.findUnique({
+      where: { id: BigInt(sessionId) },
+    });
+  });
 }
 
 async function endSession({ sessionId, rjId, durationSecs, endReason, quality }) {
