@@ -40,6 +40,40 @@ async function assertUserCanStartCall(userId, callType) {
 
 // ---- RJ side ----
 
+async function updateRJCallAvailability(rjId, callType) {
+  try {
+    // Clean up the previous queue-based search if one exists.
+    const searching = await queue.isSearching("rj", rjId);
+
+    if (searching) {
+      await queue.cancelWaiting("rj", rjId, searching);
+    }
+
+    const rj = await repo.updateRJCallAvailability(rjId, callType);
+
+    return {
+      rjId: rj.id.toString(),
+      status: rj.status,
+      availableCallType: rj.availableCallType,
+      isAvailable: Boolean(rj.availableCallType),
+    };
+  } catch (err) {
+    if (err.message === "RJ_NOT_FOUND") {
+      throw new ApiError(HTTP_STATUS.NOT_FOUND, "RJ not found");
+    }
+
+    if (err.message === "RJ_OFFLINE") {
+      throw new ApiError(HTTP_STATUS.CONFLICT, "You must be online to enable call availability");
+    }
+
+    if (err.message === "RJ_ALREADY_ON_CALL") {
+      throw new ApiError(HTTP_STATUS.CONFLICT, "You cannot change availability during a call", CALL_ERRORS.ALREADY_ON_CALL);
+    }
+
+    throw err;
+  }
+}
+
 async function startRJSearch(rjId, callType) {
   const rj = await repo.findAvailableRJ(rjId);
   if (!rj || rj.deletedAt) throw new ApiError(HTTP_STATUS.NOT_FOUND, "RJ not found");
@@ -324,9 +358,18 @@ async function listAvailableRJs(query) {
 
   return {
     rjs: rjs.map((rj) => ({
-      rjId: rj.id.toString(), name: rj.user.fullName, avatarUrl: rj.user.avatarUrl, avgRating: rj.avgRating,
-      status: rj.status, location: { city: rj.user.city, state: rj.user.state, country: rj.user.country },
-    })),
+  rjId: rj.id.toString(),
+  name: rj.user.fullName,
+  avatarUrl: rj.user.avatarUrl,
+  avgRating: rj.avgRating,
+  status: rj.status,
+  availableCallType: rj.availableCallType,
+  location: {
+    city: rj.user.city,
+    state: rj.user.state,
+    country: rj.user.country,
+  },
+})),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 }
@@ -470,7 +513,8 @@ async function listRJHistoryWithUser(rjId, counterpartUserId, query) {
 }
 
 module.exports = {
-  startRJSearch, cancelRJSearch, startUserRandomCall, cancelUserSearch, startLocalCall,
+  startRJSearch, cancelRJSearch, 
+  updateRJCallAvailability,startUserRandomCall, cancelUserSearch, startLocalCall,
   startDirectCall, acceptDirectCall, rejectDirectCall, cancelRingingCall, getActiveCall, endCall,
   matchAndCreateSession, listAvailableRJs, adminListCalls, adminGetCallDetail, adminForceEndCall,
   listUserCallHistory, listRJCallHistory, listUserRecentContacts, listRJRecentContacts,

@@ -4,6 +4,27 @@ const service = require("./calls.service");
 
 // --- RJ side ---
 
+async function rjUpdateAvailability(req, res, next) {
+  try {
+    const result = await service.updateRJCallAvailability(
+      req.rj.id,
+      req.body.callType
+    );
+
+    res.status(HTTP_STATUS.OK).json(
+      new ApiResponse(
+        HTTP_STATUS.OK,
+        result,
+        result.isAvailable
+          ? `You are available for ${result.availableCallType} calls`
+          : "Call availability disabled"
+      )
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function rjStartSearch(req, res, next) {
   try {
     const result = await service.startRJSearch(req.rj.id, req.body.callType);
@@ -178,7 +199,7 @@ async function rjHistoryWithContact(req, res, next) {
 
 module.exports = {
   rjStartSearch, rjCancelSearch, rjActiveCall, rjAcceptDirectCall, rjRejectDirectCall,
-  userStartRandomCall, userCancelSearch, userActiveCall, userStartLocalCall,
+  rjUpdateAvailability, userStartRandomCall, userCancelSearch, userActiveCall, userStartLocalCall,
   userStartDirectCall, userCancelRinging, listAvailableRJs, endCall,
   adminListCalls, adminGetCallDetail, adminForceEndCall,
   userCallHistory, userRecentContacts, userHistoryWithContact,
