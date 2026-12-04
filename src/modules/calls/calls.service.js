@@ -731,11 +731,22 @@ function paginate(page, limit, total) {
 async function listUserCallHistory(userId, query) {
   const page = Number(query.page) || 1;
   const limit = Math.min(Number(query.limit) || 20, 100);
-  const [sessions, total] = await repo.listUserCallHistory(userId, { page, limit });
-  return {
-    calls: sessions.map((s) => serializeHistoryItem(s, s.rj.user.id, s.rj.user, s.rjId.toString())),
-    pagination: paginate(page, limit, total),
 
+  const [sessions, total] = await repo.listUserCallHistory(userId, {
+    page,
+    limit,
+  });
+
+  return {
+    calls: sessions.map((s) =>
+      serializeHistoryItem(
+        s,
+        s.rj.user.id,
+        s.rj.user,
+        s.rjId.toString()
+      )
+    ),
+    pagination: paginate(page, limit, total),
   };
 }
 

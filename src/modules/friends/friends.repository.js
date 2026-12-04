@@ -1,15 +1,20 @@
+
 // src/modules/friends/friends.repository.js
-// All Prisma calls for the Friendship model live here — see
-// engineering-conventions: "Prisma calls belong in repositories only."
+
+const { randomUUID } = require("crypto");
 const { prisma } = require("../../config/database");
 
-// The Friendship row is stored once per pair with userId1 < userId2 (see
-// social.prisma's header comment and the uq_friendship_pair unique
-// constraint), mirroring the reference app's normalize(a, b) = {u1, u2}.
+// --------------------------------------------------
+// NORMALIZE USER PAIR
+// --------------------------------------------------
+
 function normalizePair(a, b) {
   const x = BigInt(a);
   const y = BigInt(b);
-  return x < y ? { userId1: x, userId2: y } : { userId1: y, userId2: x };
+
+  return x < y
+    ? { userId1: x, userId2: y }
+    : { userId1: y, userId2: x };
 }
 
 const USER_SUMMARY_SELECT = {
@@ -21,120 +26,463 @@ const USER_SUMMARY_SELECT = {
   deletedAt: true,
 };
 
+// --------------------------------------------------
+// HISTORY HELPER
+// --------------------------------------------------
+
+async function createHistory(tx, friendship, action, actorId) {
+  return tx.friendshipHistory.create({
+    data: {
+      friendshipId: friendship.id,
+      requestPublicId: friendship.publicId,
+      action,
+      actorId: actorId ? BigInt(actorId) : null,
+    },
+  });
+}
+
+// --------------------------------------------------
+// FIND FRIENDSHIP
+// --------------------------------------------------
+
 function findByPair(a, b) {
   const { userId1, userId2 } = normalizePair(a, b);
+
   return prisma.friendship.findUnique({
-    where: { uq_friendship_pair: { userId1, userId2 } },
+    where: {
+      uq_friendship_pair: { userId1, userId2 },
+    },
   });
 }
 
 function findPendingByPublicId(publicId) {
-  return prisma.friendship.findUnique({ where: { publicId } });
-}
-
-function createRequest(fromUserId, toUserId) {
-  const { userId1, userId2 } = normalizePair(fromUserId, toUserId);
-  return prisma.friendship.create({
-    data: { userId1, userId2, requestedById: BigInt(fromUserId), status: "pending" },
+  return prisma.friendship.findUnique({
+    where: { publicId },
   });
 }
 
-// Flips a pending request to accepted and creates the Conversation for the
-// pair in the same transaction, so "accepted" and "can now chat" can never
-// go out of sync. `accepterUserId` must NOT be the one who sent the
-// request — you accept someone else's request, never your own.
-async function acceptRequest(requestPublicId, accepterUserId) {
-  return prisma.$transaction(async (tx) => {
-    const friendship = await tx.friendship.findUnique({ where: { publicId: requestPublicId } });
-    if (!friendship || friendship.status !== "pending") return null;
-    if (friendship.requestedById === BigInt(accepterUserId)) return null; // can't accept your own request
-    if (friendship.userId1 !== BigInt(accepterUserId) && friendship.userId2 !== BigInt(accepterUserId)) return null; // not a party to this request
+// --------------------------------------------------
+// CREATE OR RESEND FRIEND REQUEST
+// --------------------------------------------------
 
-    const updated = await tx.friendship.update({
-      where: { id: friendship.id },
-      data: { status: "accepted" },
+async function createRequest(fromUserId, toUserId) {
+  const { userId1, userId2 } = normalizePair(fromUserId, toUserId);
+
+  const senderId = BigInt(fromUserId);
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.friendship.findUnique({
+      where: {
+        uq_friendship_pair: { userId1, userId2 },
+      },
     });
 
+    // First request between these users.
+    if (!existing) {
+      const friendship = await tx.friendship.create({
+        data: {
+          publicId: randomUUID(),
+          userId1,
+          userId2,
+          requestedById: senderId,
+          status: "pending",
+          requestedAt: new Date(),
+          respondedAt: null,
+        },
+      });
+
+      await createHistory(
+        tx,
+        friendship,
+        "request_sent",
+        senderId
+      );
+
+      return friendship;
+    }
+
+    // Do not create another request while already pending or accepted.
+    if (
+      existing.status === "pending" ||
+      existing.status === "accepted"
+    ) {
+      return null;
+    }
+
+    // A new request cycle is allowed after rejection, cancellation,
+    // or ending the previous friendship.
+    const newPublicId = randomUUID();
+
+    const result = await tx.friendship.updateMany({
+      where: {
+        id: existing.id,
+        status: existing.status,
+      },
+      data: {
+        publicId: newPublicId,
+        requestedById: senderId,
+        status: "pending",
+        requestedAt: new Date(),
+        respondedAt: null,
+      },
+    });
+
+    if (result.count !== 1) {
+      return null;
+    }
+
+    const friendship = await tx.friendship.findUnique({
+      where: { id: existing.id },
+    });
+
+    await createHistory(
+      tx,
+      friendship,
+      "request_resent",
+      senderId
+    );
+
+    return friendship;
+  });
+}
+
+// --------------------------------------------------
+// ACCEPT FRIEND REQUEST
+// --------------------------------------------------
+
+async function acceptRequest(requestPublicId, accepterUserId) {
+  const accepterId = BigInt(accepterUserId);
+
+  return prisma.$transaction(async (tx) => {
+    const friendship = await tx.friendship.findUnique({
+      where: { publicId: requestPublicId },
+    });
+
+    if (!friendship || friendship.status !== "pending") {
+      return null;
+    }
+
+    // Cannot accept your own request.
+    if (friendship.requestedById === accepterId) {
+      return null;
+    }
+
+    // Only a member of this friendship can accept.
+    if (
+      friendship.userId1 !== accepterId &&
+      friendship.userId2 !== accepterId
+    ) {
+      return null;
+    }
+
+    const result = await tx.friendship.updateMany({
+      where: {
+        id: friendship.id,
+        publicId: requestPublicId,
+        status: "pending",
+      },
+      data: {
+        status: "accepted",
+        respondedAt: new Date(),
+      },
+    });
+
+    if (result.count !== 1) {
+      return null;
+    }
+
+    const updated = await tx.friendship.findUnique({
+      where: { id: friendship.id },
+    });
+
+    await createHistory(
+      tx,
+      updated,
+      "request_accepted",
+      accepterId
+    );
+
+    // Preserve existing chat behavior.
     await tx.conversation.upsert({
-      where: { uq_conversation_pair: { userId1: friendship.userId1, userId2: friendship.userId2 } },
-      create: { userId1: friendship.userId1, userId2: friendship.userId2 },
+      where: {
+        uq_conversation_pair: {
+          userId1: friendship.userId1,
+          userId2: friendship.userId2,
+        },
+      },
+      create: {
+        userId1: friendship.userId1,
+        userId2: friendship.userId2,
+      },
       update: {},
     });
+
+    // Return user relations because the service needs the friend details.
+    return tx.friendship.findUnique({
+      where: { id: friendship.id },
+      include: {
+        user1: { select: USER_SUMMARY_SELECT },
+        user2: { select: USER_SUMMARY_SELECT },
+      },
+    });
+  });
+}
+
+// --------------------------------------------------
+// REJECT FRIEND REQUEST
+// --------------------------------------------------
+
+async function rejectRequest(requestPublicId, rejecterUserId) {
+  const rejecterId = BigInt(rejecterUserId);
+
+  return prisma.$transaction(async (tx) => {
+    const friendship = await tx.friendship.findUnique({
+      where: { publicId: requestPublicId },
+    });
+
+    if (!friendship || friendship.status !== "pending") {
+      return null;
+    }
+
+    // Only the receiver can reject.
+    if (friendship.requestedById === rejecterId) {
+      return null;
+    }
+
+    if (
+      friendship.userId1 !== rejecterId &&
+      friendship.userId2 !== rejecterId
+    ) {
+      return null;
+    }
+
+    const result = await tx.friendship.updateMany({
+      where: {
+        id: friendship.id,
+        publicId: requestPublicId,
+        status: "pending",
+      },
+      data: {
+        status: "rejected",
+        respondedAt: new Date(),
+      },
+    });
+
+    if (result.count !== 1) {
+      return null;
+    }
+
+    const updated = await tx.friendship.findUnique({
+      where: { id: friendship.id },
+    });
+
+    await createHistory(
+      tx,
+      updated,
+      "request_rejected",
+      rejecterId
+    );
 
     return updated;
   });
 }
 
-// Declines a request you received. Only the non-sender may reject — the
-// sender withdraws their own request via cancelRequest() instead.
-async function rejectRequest(requestPublicId, rejecterUserId) {
-  const friendship = await prisma.friendship.findUnique({ where: { publicId: requestPublicId } });
-  if (!friendship || friendship.status !== "pending") return null;
-  if (friendship.requestedById === BigInt(rejecterUserId)) return null;
-  if (friendship.userId1 !== BigInt(rejecterUserId) && friendship.userId2 !== BigInt(rejecterUserId)) return null;
+// --------------------------------------------------
+// CANCEL FRIEND REQUEST
+// --------------------------------------------------
 
-  await prisma.friendship.delete({ where: { id: friendship.id } });
-  return friendship;
-}
-
-// Withdraws a request you sent, before the other side has responded.
 async function cancelRequest(requestPublicId, senderUserId) {
-  const friendship = await prisma.friendship.findUnique({ where: { publicId: requestPublicId } });
-  if (!friendship || friendship.status !== "pending") return null;
-  if (friendship.requestedById !== BigInt(senderUserId)) return null;
+  const senderId = BigInt(senderUserId);
 
-  await prisma.friendship.delete({ where: { id: friendship.id } });
-  return friendship;
+  return prisma.$transaction(async (tx) => {
+    const friendship = await tx.friendship.findUnique({
+      where: { publicId: requestPublicId },
+    });
+
+    if (!friendship || friendship.status !== "pending") {
+      return null;
+    }
+
+    // Only the original sender can cancel.
+    if (friendship.requestedById !== senderId) {
+      return null;
+    }
+
+    const result = await tx.friendship.updateMany({
+      where: {
+        id: friendship.id,
+        publicId: requestPublicId,
+        status: "pending",
+        requestedById: senderId,
+      },
+      data: {
+        status: "cancelled",
+        respondedAt: new Date(),
+      },
+    });
+
+    if (result.count !== 1) {
+      return null;
+    }
+
+    const updated = await tx.friendship.findUnique({
+      where: { id: friendship.id },
+    });
+
+    await createHistory(
+      tx,
+      updated,
+      "request_cancelled",
+      senderId
+    );
+
+    return updated;
+  });
 }
+
+// --------------------------------------------------
+// LIST ACCEPTED FRIENDS
+// --------------------------------------------------
 
 function listAccepted(userId) {
   const id = BigInt(userId);
+
   return prisma.friendship.findMany({
-    where: { status: "accepted", OR: [{ userId1: id }, { userId2: id }] },
+    where: {
+      status: "accepted",
+      OR: [
+        { userId1: id },
+        { userId2: id },
+      ],
+    },
     include: {
       user1: { select: USER_SUMMARY_SELECT },
       user2: { select: USER_SUMMARY_SELECT },
     },
-    orderBy: { updatedAt: "desc" },
+    orderBy: {
+      updatedAt: "desc",
+    },
   });
 }
+
+// --------------------------------------------------
+// LIST RECEIVED PENDING REQUESTS
+// --------------------------------------------------
 
 function listPendingReceived(userId) {
   const id = BigInt(userId);
+
   return prisma.friendship.findMany({
     where: {
       status: "pending",
-      OR: [{ userId1: id }, { userId2: id }],
-      requestedById: { not: id },
+      OR: [
+        { userId1: id },
+        { userId2: id },
+      ],
+      requestedById: {
+        not: id,
+      },
     },
-    include: { requestedBy: { select: USER_SUMMARY_SELECT } },
-    orderBy: { createdAt: "desc" },
+    include: {
+      requestedBy: {
+        select: USER_SUMMARY_SELECT,
+      },
+    },
+    orderBy: {
+      requestedAt: "desc",
+    },
   });
 }
 
+// --------------------------------------------------
+// LIST SENT PENDING REQUESTS
+// --------------------------------------------------
+
 function listPendingSent(userId) {
   const id = BigInt(userId);
+
   return prisma.friendship.findMany({
-    where: { status: "pending", requestedById: id },
+    where: {
+      status: "pending",
+      requestedById: id,
+    },
     include: {
       user1: { select: USER_SUMMARY_SELECT },
       user2: { select: USER_SUMMARY_SELECT },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: {
+      requestedAt: "desc",
+    },
   });
 }
 
+// --------------------------------------------------
+// UNFRIEND
+// --------------------------------------------------
+
 async function removeFriendship(meId, otherId) {
   const { userId1, userId2 } = normalizePair(meId, otherId);
-  const friendship = await prisma.friendship.findUnique({ where: { uq_friendship_pair: { userId1, userId2 } } });
-  if (!friendship || friendship.status !== "accepted") return null;
-  await prisma.friendship.delete({ where: { id: friendship.id } });
-  return friendship;
+
+  const actorId = BigInt(meId);
+
+  return prisma.$transaction(async (tx) => {
+    const friendship = await tx.friendship.findUnique({
+      where: {
+        uq_friendship_pair: { userId1, userId2 },
+      },
+    });
+
+    if (!friendship || friendship.status !== "accepted") {
+      return null;
+    }
+
+    const result = await tx.friendship.updateMany({
+      where: {
+        id: friendship.id,
+        status: "accepted",
+      },
+      data: {
+        status: "ended",
+        respondedAt: new Date(),
+      },
+    });
+
+    if (result.count !== 1) {
+      return null;
+    }
+
+    const updated = await tx.friendship.findUnique({
+      where: { id: friendship.id },
+    });
+
+    await createHistory(
+      tx,
+      updated,
+      "friendship_ended",
+      actorId
+    );
+
+    // Do not delete Conversation or Message records.
+    return updated;
+  });
 }
 
+// --------------------------------------------------
+// FIND USER SUMMARY
+// --------------------------------------------------
+
 function findUserSummary(userId) {
-  return prisma.user.findUnique({ where: { id: BigInt(userId) }, select: USER_SUMMARY_SELECT });
+  return prisma.user.findUnique({
+    where: {
+      id: BigInt(userId),
+    },
+    select: USER_SUMMARY_SELECT,
+  });
 }
+
+// --------------------------------------------------
+// EXPORTS
+// --------------------------------------------------
 
 module.exports = {
   normalizePair,
