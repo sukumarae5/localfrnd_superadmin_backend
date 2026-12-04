@@ -5,6 +5,9 @@ const { HTTP_STATUS } = require("../../constants");
 const { ONLINE_THRESHOLD_MINUTES } = require("./users.constants");
 const repo = require("./users.repository");
 const rjService = require("../rj/profile/rj.service");
+const {
+  awardUserWelcomeReward,
+} = require("../rewards/rewards.services");
 
 // Public-facing user code shown in the admin UI, e.g. "LF-9F3A21B7"
 function generateDisplayCode() {
@@ -243,6 +246,7 @@ async function createUser({
   if (created.gender === "female") {
     await rjService.autoCreateIfEligible(created.id, createdById);
   }
+
 
   // Automatically verify after all profile creation steps succeed.
   await repo.markAutomaticallyVerified(created.id);

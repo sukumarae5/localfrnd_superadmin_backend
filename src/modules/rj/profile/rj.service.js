@@ -1,5 +1,6 @@
 
 const crypto = require("crypto");
+
 const ApiError = require("../../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../../constants");
 const { ONLINE_THRESHOLD_MINUTES } = require("./rj.constants");
@@ -46,9 +47,9 @@ function serializeRJ(rj) {
     status: rj.status,
     isOnline: isOnline(rj.id),
 
-    verificationStatus: rj.user.verificationStatus,
-    verifiedAt: rj.user.verifiedAt,
-    verifiedByName: rj.user.verifiedBy?.fullName || null,
+    verificationStatus: rj.verificationStatus,
+verifiedAt: rj.verifiedAt,
+verifiedByName: rj.verifiedBy?.fullName || null,
 
     experienceYears: rj.experienceYears,
     commissionRate: rj.commissionRate,
@@ -154,22 +155,38 @@ async function getRJById(id) {
 }
 
 // Automatically create RJ when a female user completes profile.
+// Automatically create RJ when a female user completes profile.
 async function autoCreateIfEligible(userId, createdById) {
   const existingRJ = await repo.findByUserId(userId);
 
-  if (existingRJ) return null;
+  // If RJ already exists, do not award welcome reward again.
+  if (existingRJ) {
+    await repo.updateVerificationStatus(
+      existingRJ.id,
+      "verified",
+      null
+    );
 
+    const updatedRJ = await repo.findById(existingRJ.id);
+
+    return serializeRJ(updatedRJ);
+  }
+
+  // Create RJ and wallet for a female user.
   const created = await repo.createAutoApproved({
     userId,
     displayCode: generateDisplayCode(),
     createdById,
   });
 
+  // Give 5 welcome rings to the newly created RJ.
+
   const rj = await repo.findById(created.id);
 
   return serializeRJ(rj);
 }
 
+// Create RJ from an approved application.
 // Create RJ from an approved application.
 async function createFromApplication({
   userId,
@@ -199,6 +216,7 @@ async function createFromApplication({
   // Automatically verify linked User after RJ creation.
   await usersRepo.markAutomaticallyVerified(userId);
 
+ 
   const rj = await repo.findById(created.id);
 
   return serializeRJ(rj);
@@ -244,6 +262,12 @@ async function updateRJ(id, updates, updatedById) {
 
   // Automatically verify linked User.
   await usersRepo.markAutomaticallyVerified(existing.userId);
+// Automatically verify the RJ profile too.
+await repo.updateVerificationStatus(
+  id,
+  "verified",
+  null
+);
 
   const updatedRJ = await repo.findById(id);
 
@@ -299,17 +323,16 @@ async function updateVerification(
     );
   }
 
-  if (
-    existing.user.verificationStatus === verificationStatus
-  ) {
+  if (existing.verificationStatus === verificationStatus) {
     throw new ApiError(
       HTTP_STATUS.BAD_REQUEST,
       `RJ is already ${verificationStatus}`
     );
   }
 
-  await usersRepo.updateVerificationStatus(
-    existing.userId,
+  // Update RJ verification, not User verification.
+  await repo.updateVerificationStatus(
+    id,
     verificationStatus,
     adminId
   );

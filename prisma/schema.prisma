@@ -371,3 +371,42 @@ model SubscriptionPlan {
   @@index([planType])
   @@map("subscription_plans")
 }
+
+model UserRewardClaim {
+  id          BigInt   @id @default(autoincrement())
+  userId      BigInt   @map("user_id")
+  rewardKey   String   @map("reward_key")
+  coins       BigInt   @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, rewardKey])
+  @@index([userId, createdAt])
+  @@map("user_reward_claims")
+}
+
+model RJRewardClaim {
+  id          BigInt   @id @default(autoincrement())
+  rjId        BigInt   @map("rj_id")
+  rewardKey   String   @map("reward_key")
+  rings       BigInt   @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([rjId, rewardKey])
+  @@index([rjId, createdAt])
+  @@map("rj_reward_claims")
+}
+
+model RewardLedger {
+  id          BigInt   @id @default(autoincrement())
+  actorType   String   @map("actor_type")
+  actorId     BigInt   @map("actor_id")
+  rewardKey   String   @map("reward_key")
+  rewardType  String   @map("reward_type")
+  amount      BigInt
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([actorType, actorId, rewardKey])
+  @@index([actorType, actorId, createdAt])
+  @@map("reward_ledger")
+}

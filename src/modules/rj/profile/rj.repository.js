@@ -1,5 +1,8 @@
 // src/modules/rj/profile/rj.repository.js
 const { prisma } = require("../../../config/database");
+const {
+  awardRJWelcomeReward,
+} = require("../../rewards/rewards.services");
 
 function buildWhere({
   search,
@@ -15,13 +18,10 @@ function buildWhere({
   if (status) where.status = status;
 
   // Verification belongs to User, not RJ.
-  if (verificationStatus) {
-    where.user = {
-      is: {
-        verificationStatus,
-      },
-    };
-  }
+  // Filter using RJ's own verification status.
+if (verificationStatus) {
+  where.verificationStatus = verificationStatus;
+}
 
   if (tier) where.tier = tier;
   if (onlineOnly) where.lastActiveAt = { gte: onlineThreshold };
@@ -40,6 +40,12 @@ function buildWhere({
 }
 
 const profileInclude = {
+  verifiedBy: {
+    select: {
+      fullName: true,
+    },
+  },
+
   user: {
     select: {
       id: true,
@@ -53,8 +59,6 @@ const profileInclude = {
       city: true,
       state: true,
       country: true,
-
-      // Shared verification fields
       verificationStatus: true,
       verifiedAt: true,
       verifiedBy: {
@@ -62,7 +66,6 @@ const profileInclude = {
           fullName: true,
         },
       },
-
       languages: {
         include: {
           language: true,
@@ -132,52 +135,100 @@ function findCategoriesByIds(ids) {
 // Called the moment a User's gender is set to "female" — no application, no
 // admin review. verificationStatus stays "unverified": that's intentionally
 // resolved later, at the payout/KYC stage (rj_bank_accounts), not here.
-function createAutoApproved({ userId, displayCode, createdById }) {
+async function createAutoApproved({ userId, displayCode, createdById }) {
   return prisma.$transaction(async (tx) => {
+    // 1. Create RJ profile.
     const rj = await tx.rJ.create({
       data: {
         userId: BigInt(userId),
         displayCode,
-        approvedAt: new Date(), // "approved" here just means onboarded/live, not KYC-verified
+        approvedAt: new Date(),
+        verificationStatus: "verified",
+        verifiedAt: new Date(),
+        verifiedById: null,
         createdById: createdById ? BigInt(createdById) : null,
       },
     });
 
-    await tx.rJWallet.create({ data: { rjId: rj.id, balance: 0, ringsBalance: 0 } });
-
-    await tx.rJActivityLog.create({
-      data: { rjId: rj.id, eventType: "registered", description: "RJ profile auto-created (gender set to female)" },
+    // 2. Create RJ wallet.
+    await tx.rJWallet.create({
+      data: {
+        rjId: rj.id,
+        balance: 0,
+        ringsBalance: 0,
+      },
     });
+
+    // 3. Record RJ registration activity.
+    await tx.rJActivityLog.create({
+      data: {
+        rjId: rj.id,
+        eventType: "registered",
+        description: "RJ profile auto-created (gender set to female)",
+      },
+    });
+
+    // 4. Credit first-time RJ welcome reward: 5 rings.
+    await awardRJWelcomeReward(tx, rj.id);
 
     return rj;
   });
 }
 
-function createFromApplication({ userId, displayCode, applicationId, categoryId, experienceYears, createdById }) {
+async function createFromApplication({
+  userId,
+  displayCode,
+  applicationId,
+  categoryId,
+  experienceYears,
+  createdById,
+}) {
   return prisma.$transaction(async (tx) => {
+    // 1. Create RJ profile.
     const rj = await tx.rJ.create({
       data: {
         userId: BigInt(userId),
         displayCode,
         currentAppId: applicationId ? BigInt(applicationId) : null,
         experienceYears: experienceYears || 0,
-       
         approvedAt: new Date(),
+        verificationStatus: "verified",
+        verifiedAt: new Date(),
+        verifiedById: null,
         createdById: createdById ? BigInt(createdById) : null,
       },
     });
 
-    await tx.rJWallet.create({ data: { rjId: rj.id, balance: 0 } });
+    // 2. Create RJ wallet.
+    await tx.rJWallet.create({
+      data: {
+        rjId: rj.id,
+        balance: 0,
+        ringsBalance: 0,
+      },
+    });
 
+    // 3. Assign category if supplied.
     if (categoryId) {
       await tx.rJCategoryMap.create({
-        data: { rjId: rj.id, categoryId },
+        data: {
+          rjId: rj.id,
+          categoryId,
+        },
       });
     }
 
+    // 4. Record RJ registration activity.
     await tx.rJActivityLog.create({
-      data: { rjId: rj.id, eventType: "registered", description: "RJ profile created from approved application" },
+      data: {
+        rjId: rj.id,
+        eventType: "registered",
+        description: "RJ profile created from approved application",
+      },
     });
+
+    // 5. Credit first-time RJ welcome reward: 5 rings.
+    await awardRJWelcomeReward(tx, rj.id);
 
     return rj;
   });
@@ -240,6 +291,25 @@ function listNotes(rjId) {
   });
 }
 
+function updateVerificationStatus(id, verificationStatus, adminId = null) {
+  const isVerified = verificationStatus === "verified";
+
+  return prisma.rJ.update({
+    where: {
+      id: BigInt(id),
+    },
+    data: {
+      verificationStatus,
+      verifiedAt: isVerified ? new Date() : null,
+      verifiedById:
+        isVerified && adminId
+          ? BigInt(adminId)
+          : null,
+    },
+    include: profileInclude,
+  });
+}
+
 module.exports = {
   listRJs,
   findById,
@@ -255,4 +325,5 @@ module.exports = {
   createStatusHistory,
   createNote,
   listNotes,
+  updateVerificationStatus,
 };
