@@ -11,6 +11,7 @@ async function claimDaily(req, res, next) {
       });
     }
 
+    
     const data = await rewardsService.claimDailyRewards(userId);
 
     return res.status(200).json({

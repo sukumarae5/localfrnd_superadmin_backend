@@ -236,7 +236,7 @@ async function awardRJWelcomeReward(tx, rjId) {
       rewardKey,
       rewardType: 'welcome',
       amount: WELCOME_RJ_RINGS,
-      description: 'First completed RJ profile reward',
+      description: 'First completed RJ profile rewards',
     },
   });
 }
