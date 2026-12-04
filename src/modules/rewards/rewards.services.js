@@ -1,4 +1,4 @@
-const prisma = require('../../config/database');
+const {prisma} = require('../../config/database');
 
 const DAILY_USER_COINS = 10n;
 const DAILY_RJ_RINGS = 5n;

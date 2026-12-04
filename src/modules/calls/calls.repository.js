@@ -497,8 +497,17 @@ async function creditRJRingEarning({ rjId, rings, sessionId }) {
 // ----------------------------------------------------------------------------
 
 const HISTORY_LIST_SELECT = {
-  id: true, publicId: true, status: true, callType: true, callMode: true,
-  startedAt: true, endedAt: true, durationSecs: true, coinsSpent: true, endReason: true,
+  id: true,
+  publicId: true,
+  rjId: true, // IMPORTANT: required by user call-history serializer
+  status: true,
+  callType: true,
+  callMode: true,
+  startedAt: true,
+  endedAt: true,
+  durationSecs: true,
+  coinsSpent: true,
+  endReason: true,
 };
 
 function listUserCallHistory(userId, { page, limit }) {

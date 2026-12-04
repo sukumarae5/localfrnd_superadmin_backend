@@ -373,11 +373,11 @@ model SubscriptionPlan {
 }
 
 model UserRewardClaim {
-  id          BigInt   @id @default(autoincrement())
-  userId      BigInt   @map("user_id")
-  rewardKey   String   @map("reward_key")
-  coins       BigInt   @default(0)
-  createdAt   DateTime @default(now()) @map("created_at")
+  id        BigInt   @id @default(autoincrement())
+  userId    BigInt   @map("user_id")
+  rewardKey String   @map("reward_key")
+  coins     BigInt   @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@unique([userId, rewardKey])
   @@index([userId, createdAt])
@@ -385,11 +385,11 @@ model UserRewardClaim {
 }
 
 model RJRewardClaim {
-  id          BigInt   @id @default(autoincrement())
-  rjId        BigInt   @map("rj_id")
-  rewardKey   String   @map("reward_key")
-  rings       BigInt   @default(0)
-  createdAt   DateTime @default(now()) @map("created_at")
+  id        BigInt   @id @default(autoincrement())
+  rjId      BigInt   @map("rj_id")
+  rewardKey String   @map("reward_key")
+  rings     BigInt   @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@unique([rjId, rewardKey])
   @@index([rjId, createdAt])
