@@ -1,4 +1,4 @@
-const rewardsService = require('./rewards.service');
+const rewardsService = require('./rewards.services');
 
 async function claimDaily(req, res, next) {
   try {
