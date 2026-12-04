@@ -1,4 +1,4 @@
-const rewardsService = require('./rewards.service');
+const rewardsService = require('./rewards.services');
 
 async function claimDaily(req, res, next) {
   try {
@@ -11,6 +11,7 @@ async function claimDaily(req, res, next) {
       });
     }
 
+    
     const data = await rewardsService.claimDailyRewards(userId);
 
     return res.status(200).json({
