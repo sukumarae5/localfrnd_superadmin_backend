@@ -68,6 +68,8 @@ const faqCategoryRoutes = require("../modules/faqCategory/faqCategory.routes");
 const faqRoutes = require("../modules/faq/faq.routes");
 const faqPublicRoutes = require("../modules/faq/faq.public.routes");
 
+const rewardsRoutes = require("../modules/rewards/rewards.routes");
+
 const router = express.Router();
 
 router.use("/health", healthRoutes);
@@ -151,5 +153,7 @@ router.use("/public/cms", cmsPublicRoutes);
 router.use("/admin/faq-categories", faqCategoryRoutes);
 router.use("/admin/faqs", faqRoutes);
 router.use("/public/faq", faqPublicRoutes);
+
+router.use("/rewards", rewardsRoutes);
 
 module.exports = router;
