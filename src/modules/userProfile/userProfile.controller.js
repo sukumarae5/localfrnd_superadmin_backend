@@ -27,4 +27,21 @@ const deleteMe = asyncHandler(async (req, res) => {
     .json(new ApiResponse(HTTP_STATUS.OK, null, "Account deleted successfully"));
 });
 
-module.exports = { getMe, updateMe, deleteMe };
+
+
+const getPublicProfile = asyncHandler(async (req, res) => {
+  const user = await usersService.getPublicUserProfileById(
+    req.params.id
+  );
+
+  res.status(HTTP_STATUS.OK).json(
+    new ApiResponse(
+      HTTP_STATUS.OK,
+      { user },
+      "User profile fetched successfully"
+    )
+  );
+});
+
+
+module.exports = { getMe, updateMe, deleteMe, getPublicProfile };

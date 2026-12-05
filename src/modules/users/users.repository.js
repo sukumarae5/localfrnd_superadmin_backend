@@ -65,6 +65,121 @@ function findLanguagesByIds(ids) {
   return prisma.language.findMany({ where: { id: { in: ids } } });
 }
 
+
+async function findPublicProfileById(id) {
+  return prisma.user.findFirst({
+    where: {
+      id: BigInt(id),
+      deletedAt: null,
+      status: "active",
+    },
+    select: {
+      id: true,
+      publicId: true,
+      displayCode: true,
+      fullName: true,
+      gender: true,
+      dateOfBirth: true,
+      country: true,
+      state: true,
+      city: true,
+      locality: true,
+      avatarUrl: true,
+      bio: true,
+
+      // User uploaded photos
+      photos: {
+        orderBy: [
+          { sortOrder: "asc" },
+          { createdAt: "asc" },
+        ],
+        select: {
+          id: true,
+          imageUrl: true,
+          sortOrder: true,
+        },
+      },
+
+      // Selected languages
+      languages: {
+        orderBy: [
+          { isPrimary: "desc" },
+          { createdAt: "asc" },
+        ],
+        select: {
+          isPrimary: true,
+          language: {
+            select: {
+              name: true,
+            },
+          },
+        },
+      },
+
+      // Selected interests
+      interests: {
+        where: {
+          interestCategory: {
+            is: {
+              status: "active",
+              visibility: "public",
+              deletedAt: null,
+            },
+          },
+        },
+        orderBy: {
+          selectedAt: "desc",
+        },
+        select: {
+          interestCategory: {
+            select: {
+              id: true,
+              name: true,
+              icon: true,
+              type: true,
+            },
+          },
+        },
+      },
+
+      // Selected lifestyles
+      userLifestyles: {
+        where: {
+          lifestyle: {
+            is: {
+              status: "active",
+              deletedAt: null,
+              category: {
+                is: {
+                  status: "active",
+                  deletedAt: null,
+                },
+              },
+            },
+          },
+        },
+        orderBy: {
+          selectedAt: "desc",
+        },
+        select: {
+          lifestyle: {
+            select: {
+              id: true,
+              name: true,
+              category: {
+                select: {
+                  name: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+
 function createUser(data) {
   return prisma.user.create({ data, include: { currentSubscription: true, wallet: true } });
 }
@@ -192,6 +307,7 @@ module.exports = {
   findByMobile,
   findByEmail,
   findLanguagesByIds,
+  findPublicProfileById,
   createUser,
   setUserLanguages,
   updateUser,

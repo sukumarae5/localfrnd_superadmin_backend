@@ -398,6 +398,68 @@ async function updateVerification(id, verificationStatus, adminId) {
   });
 }
 
+
+async function getPublicUserProfileById(id) {
+  if (!/^[1-9]\d*$/.test(String(id))) {
+    throw new ApiError(
+      HTTP_STATUS.BAD_REQUEST,
+      "Invalid user ID"
+    );
+  }
+
+  const user = await repo.findPublicProfileById(id);
+
+  if (!user) {
+    throw new ApiError(
+      HTTP_STATUS.NOT_FOUND,
+      "User not found"
+    );
+  }
+
+  return {
+    id: user.id.toString(),
+    publicId: user.publicId,
+    displayCode: user.displayCode,
+
+    fullName: user.fullName,
+    gender: user.gender,
+    dateOfBirth: user.dateOfBirth,
+
+    country: user.country,
+    state: user.state,
+    city: user.city,
+    locality: user.locality,
+
+    avatarUrl: user.avatarUrl,
+    bio: user.bio,
+
+    photos: user.photos.map((photo) => ({
+      id: photo.id.toString(),
+      imageUrl: photo.imageUrl,
+      sortOrder: photo.sortOrder,
+    })),
+
+    languages: user.languages.map((item) => ({
+      name: item.language.name,
+      isPrimary: item.isPrimary,
+    })),
+
+    interests: user.interests.map((item) => ({
+      id: item.interestCategory.id.toString(),
+      name: item.interestCategory.name,
+      icon: item.interestCategory.icon,
+      type: item.interestCategory.type,
+    })),
+
+    lifestyles: user.userLifestyles.map((item) => ({
+      id: item.lifestyle.id.toString(),
+      name: item.lifestyle.name,
+      category: item.lifestyle.category.name,
+    })),
+  };
+}
+
+
 module.exports = {
   listUsers,
   getUserById,
@@ -410,4 +472,5 @@ module.exports = {
   updateVerification,
   generateDisplayCode,
   parseDateOfBirth,
+  getPublicUserProfileById,
 };
