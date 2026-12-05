@@ -20,6 +20,9 @@ router.use(authenticateUser);
 // GET /api/user/profile
 router.get("/", controller.getMe);
 
+// GET /api/user/profile/:id
+router.get("/:id", controller.getPublicProfile);
+
 // PUT /api/user/profile
 router.put("/", validate(updateUserSchema), controller.updateMe);
 
