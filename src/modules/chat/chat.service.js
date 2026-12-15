@@ -55,6 +55,13 @@ function serializeMessage(message, meId) {
       String(message.senderId) === String(meId)
         ? readByOther
         : undefined,
+
+    // Only meaningful for the sender's own messages (tick rendering).
+    // A message that was read is always delivered.
+    delivered:
+      String(message.senderId) === String(meId)
+        ? Boolean(message.deliveredAt) || readByOther
+        : undefined,
   };
 }
 
@@ -297,6 +304,7 @@ await blockService.assertUsersNotBlocked(
   
 
   return {
+    conversationId: String(conversationId),
     otherUserId,
     messageIds: nowRead.map((message) => message.id.toString()),
   };
@@ -341,7 +349,52 @@ async function markMessageRead(messageId, userId) {
 
   return {
     senderId: message.senderId.toString(),
+    conversationId: message.conversationId.toString(),
   };
+}
+
+// Receiver's device confirms it received a message (double grey tick).
+async function acknowledgeDelivery(messageId, userId) {
+  const result = await repo.markDelivered(messageId, userId);
+
+  if (!result) {
+    throw new ApiError(HTTP_STATUS.NOT_FOUND, "Message not found");
+  }
+
+  return {
+    changed: result.changed,
+    senderId: result.message.senderId.toString(),
+    conversationId: result.message.conversationId.toString(),
+  };
+}
+
+// Marks everything addressed to this user that is still undelivered as
+// delivered (user came back online). Grouped by sender + conversation so the
+// caller can emit one update per sender.
+async function acknowledgePendingDeliveries(userId) {
+  const rows = await repo.markAllDeliveredForUser(userId);
+  const groups = new Map();
+
+  rows.forEach((row) => {
+    const key = `${row.senderId}:${row.conversationId}`;
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        senderId: row.senderId.toString(),
+        conversationId: row.conversationId.toString(),
+        messageIds: [],
+      });
+    }
+
+    groups.get(key).messageIds.push(row.id.toString());
+  });
+
+  return [...groups.values()];
+}
+
+// Authoritative unread count for one conversation, from this user's view.
+function getUnreadCount(conversationId, userId) {
+  return repo.countUnread(conversationId, userId);
 }
 
 async function openConversation(myUserId, otherUserId) {
@@ -434,6 +487,9 @@ module.exports = {
   deleteMessage,
   markConversationRead,
   markMessageRead,
+  acknowledgeDelivery,
+  acknowledgePendingDeliveries,
+  getUnreadCount,
   openConversation,
   listConversations,
 };

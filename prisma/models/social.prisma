@@ -134,6 +134,11 @@ model Message {
   isDeleted Boolean  @default(false) @map("is_deleted")
   sentAt    DateTime @default(now()) @map("sent_at")
 
+  // Set once the receiver's device has acknowledged the message (double grey
+  // tick). Read state is unchanged and still lives in MessageRead (blue tick).
+  // NULL = stored on the server only (single tick).
+  deliveredAt DateTime? @map("delivered_at")
+
   conversation Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender       User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
   reads        MessageRead[]
@@ -141,6 +146,7 @@ model Message {
 
   @@index([conversationId, sentAt])
   @@index([senderId, sentAt])
+  @@index([conversationId, deliveredAt])
   @@map("messages")
 }
 

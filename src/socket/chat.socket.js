@@ -56,6 +56,34 @@ function isReceiverConnected(io, receiverId) {
   return !!room && room.size > 0;
 }
 
+// Authoritative unread count for one conversation, pushed to ONE user's
+// sockets (all their devices). The client never increments counters itself.
+async function emitUnreadUpdate(io, userId, otherUserId, conversationId, forcedCount) {
+  try {
+    const unreadCount =
+      typeof forcedCount === "number"
+        ? forcedCount
+        : await chatService.getUnreadCount(conversationId, userId);
+
+    io.to(`user:${userId}`).emit("chat_unread_update", {
+      conversationId: String(conversationId),
+      otherUserId: String(otherUserId),
+      unreadCount,
+    });
+  } catch (error) {
+    console.error("Chat unread update failed:", error.message);
+  }
+}
+
+// Tells the SENDER that the receiver's device now holds these messages.
+function emitDeliveredUpdate(io, senderId, receiverId, conversationId, messageIds) {
+  io.to(`user:${senderId}`).emit("chat_delivered_update", {
+    conversationId: String(conversationId),
+    receiverId: String(receiverId),
+    messageIds: messageIds.map(String),
+  });
+}
+
 function previewFor(message) {
   switch (message.messageType || "text") {
     case "image":
@@ -92,16 +120,17 @@ async function publishChatMessage(io, senderId, receiverId, message) {
 
   // Deliver the saved message first. Read-receipt failure must not
   // prevent the receiver from receiving an already-saved message.
-  const delivered = {
+  const payload = {
     ...message,
     isRead: false,
+    delivered: false,
   };
 
   if (receiverConnected) {
-    io.to(`user:${receiver}`).emit("chat_receive", delivered);
+    io.to(`user:${receiver}`).emit("chat_receive", payload);
   }
 
-  io.to(`user:${sender}`).emit("chat_receive", delivered);
+  io.to(`user:${sender}`).emit("chat_receive", payload);
 
   // If the receiver is currently viewing this conversation,
   // attempt to mark the message as read after delivery.
@@ -126,12 +155,19 @@ async function publishChatMessage(io, senderId, receiverId, message) {
         "chat_read_update",
         readUpdate
       );
+
+      emitUnreadUpdate(io, receiver, sender, message.conversationId, 0);
     } catch (error) {
       console.error(
         "Chat automatic read receipt failed:",
         error.message
       );
     }
+  }
+
+  // Receiver is outside this conversation: push the real unread count.
+  if (!receiverViewingThisChat && receiverConnected) {
+    await emitUnreadUpdate(io, receiver, sender, message.conversationId);
   }
 
   // Do not create a message notification while the receiver
@@ -181,7 +217,7 @@ async function publishChatMessage(io, senderId, receiverId, message) {
     }
   }
 
-  return delivered;
+  return payload;
 }
 
 function registerChatHandlers(io) {
@@ -189,6 +225,51 @@ function registerChatHandlers(io) {
     const myId = myUserId(socket);
 
     if (!myId) return;
+
+    // Everything sent to this user while they had no socket is delivered now.
+    // Runs on every (re)connect, so offline messages get their double grey tick.
+    chatService
+      .acknowledgePendingDeliveries(myId)
+      .then((groups) => {
+        groups.forEach((g) =>
+          emitDeliveredUpdate(io, g.senderId, myId, g.conversationId, g.messageIds)
+        );
+      })
+      .catch((error) =>
+        console.error("Chat pending delivery sync failed:", error.message)
+      );
+
+    // Receiver's device confirms it received message(s) pushed via chat_receive.
+    socket.on("chat_delivered", async ({ messageId, messageIds } = {}, ack) => {
+      try {
+        const ids = [
+          ...(Array.isArray(messageIds) ? messageIds : []),
+          ...(messageId ? [messageId] : []),
+        ].slice(0, 100);
+
+        for (const id of ids) {
+          try {
+            const result = await chatService.acknowledgeDelivery(id, myId);
+
+            if (result.changed) {
+              emitDeliveredUpdate(
+                io,
+                result.senderId,
+                myId,
+                result.conversationId,
+                [id]
+              );
+            }
+          } catch (error) {
+            // Unknown / foreign message id: ignore, never break the batch.
+          }
+        }
+
+        ack?.({ success: true });
+      } catch (err) {
+        ack?.({ error: err.message });
+      }
+    });
 
     socket.on("chat_send", async ({ receiverId, content } = {}, ack) => {
       try {
@@ -228,7 +309,7 @@ function registerChatHandlers(io) {
 
     socket.on("chat_read", async ({ messageId } = {}, ack) => {
       try {
-        const { senderId } = await chatService.markMessageRead(
+        const { senderId, conversationId } = await chatService.markMessageRead(
           messageId,
           myId
         );
@@ -238,6 +319,8 @@ function registerChatHandlers(io) {
           readerId: String(myId),
         });
 
+        emitUnreadUpdate(io, myId, senderId, conversationId);
+
         ack?.({ success: true });
       } catch (err) {
         ack?.({ error: err.message });
@@ -246,7 +329,7 @@ function registerChatHandlers(io) {
 
     socket.on("chat_read_all", async ({ conversationId } = {}, ack) => {
       try {
-        const { otherUserId, messageIds } =
+        const { otherUserId, messageIds, conversationId: convId } =
           await chatService.markConversationRead(
             conversationId,
             myId
@@ -273,6 +356,8 @@ function registerChatHandlers(io) {
             }
           );
         });
+
+        emitUnreadUpdate(io, myId, otherUserId, convId, 0);
 
         ack?.({ success: true });
       } catch (err) {
@@ -328,6 +413,9 @@ function registerChatHandlers(io) {
             }
           );
         }
+
+        // Opening the conversation zeroes ITS unread count only (all my devices).
+        emitUnreadUpdate(io, myId, resolvedOtherId, conversationId, 0);
 
         ack?.({
           success: true,

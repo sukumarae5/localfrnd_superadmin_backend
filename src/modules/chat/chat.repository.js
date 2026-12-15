@@ -160,8 +160,8 @@ async function deleteMessage(messageId, senderId) {
   });
 }
 
-function markRead(messageId, userId) {
-  return prisma.messageRead.upsert({
+async function markRead(messageId, userId) {
+  const read = await prisma.messageRead.upsert({
     where: {
       messageId_userId: {
         messageId: BigInt(messageId),
@@ -173,6 +173,79 @@ function markRead(messageId, userId) {
       userId: BigInt(userId),
     },
     update: {},
+  });
+
+  // A message that has been read has necessarily been delivered.
+  await prisma.message.updateMany({
+    where: { id: BigInt(messageId), deliveredAt: null },
+    data: { deliveredAt: new Date() },
+  });
+
+  return read;
+}
+
+// Receiver's device acknowledged one message. Returns null when the message
+// does not exist / is not addressed to this user; `changed` is false when it
+// was already delivered (idempotent - several sockets may acknowledge it).
+async function markDelivered(messageId, receiverId) {
+  const id = BigInt(messageId);
+  const me = BigInt(receiverId);
+
+  const message = await prisma.message.findFirst({
+    where: {
+      id,
+      isDeleted: false,
+      senderId: { not: me },
+      conversation: { OR: [{ userId1: me }, { userId2: me }] },
+    },
+    select: { id: true, senderId: true, conversationId: true },
+  });
+
+  if (!message) return null;
+
+  const { count } = await prisma.message.updateMany({
+    where: { id, deliveredAt: null },
+    data: { deliveredAt: new Date() },
+  });
+
+  return { message, changed: count > 0 };
+}
+
+// Called when a user's socket (re)connects: everything sent to them while they
+// were offline is now delivered. Returns the messages that changed.
+async function markAllDeliveredForUser(userId) {
+  const me = BigInt(userId);
+
+  const pending = await prisma.message.findMany({
+    where: {
+      deliveredAt: null,
+      isDeleted: false,
+      senderId: { not: me },
+      conversation: { OR: [{ userId1: me }, { userId2: me }] },
+    },
+    select: { id: true, senderId: true, conversationId: true },
+  });
+
+  if (pending.length === 0) return [];
+
+  await prisma.message.updateMany({
+    where: { id: { in: pending.map((m) => m.id) }, deliveredAt: null },
+    data: { deliveredAt: new Date() },
+  });
+
+  return pending;
+}
+
+function countUnread(conversationId, userId) {
+  const id = BigInt(userId);
+
+  return prisma.message.count({
+    where: {
+      conversationId: BigInt(conversationId),
+      senderId: { not: id },
+      isDeleted: false,
+      reads: { none: { userId: id } },
+    },
   });
 }
 
@@ -200,6 +273,12 @@ async function markConversationRead(conversationId, userId) {
       userId: BigInt(userId),
     })),
     skipDuplicates: true,
+  });
+
+  // Read implies delivered (covers messages that were never acknowledged).
+  await prisma.message.updateMany({
+    where: { id: { in: unread.map((m) => m.id) }, deliveredAt: null },
+    data: { deliveredAt: new Date() },
   });
 
   return unread;
@@ -262,6 +341,9 @@ module.exports = {
   findMessageById,
   deleteMessage,
   markRead,
+  markDelivered,
+  markAllDeliveredForUser,
+  countUnread,
   markConversationRead,
   listConversationsForUser,
 };
