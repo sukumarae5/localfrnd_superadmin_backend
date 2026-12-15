@@ -1,6 +1,9 @@
 // src/modules/notifications/notification.repository.js
 const { prisma } = require("../../config/database");
-const { DEDUP_SECONDS } = require("./notification.constants");
+const {
+  DEDUP_SECONDS,
+  NOTIFICATION_TYPES,
+} = require("./notification.constants");
 
 const SENDER_SELECT = { id: true, publicId: true, fullName: true, avatarUrl: true };
 
@@ -9,19 +12,27 @@ const SENDER_SELECT = { id: true, publicId: true, fullName: true, avatarUrl: tru
 // notificationModel.create() dedup check, done here via a normal date
 // comparison rather than raw SQL INTERVAL syntax (no Postgres equivalent
 // gotcha to work around the way the reference's MySQL/TiDB one did).
-async function create(senderId, receiverId, type, message) {
-  const since = new Date(Date.now() - DEDUP_SECONDS * 1000);
 
-  const recent = await prisma.userNotification.findFirst({
-    where: {
-      senderId: BigInt(senderId),
-      receiverId: BigInt(receiverId),
-      type,
-      createdAt: { gte: since },
-    },
-    select: { id: true },
-  });
-  if (recent) return recent;
+async function create(senderId, receiverId, type, message) {
+  // Message notifications should not be deduplicated.
+  // Each new message should create its own notification.
+  if (type !== NOTIFICATION_TYPES.MESSAGE) {
+    const since = new Date(
+      Date.now() - DEDUP_SECONDS * 1000
+    );
+
+    const recent = await prisma.userNotification.findFirst({
+      where: {
+        senderId: BigInt(senderId),
+        receiverId: BigInt(receiverId),
+        type,
+        createdAt: { gte: since },
+      },
+      select: { id: true },
+    });
+
+    if (recent) return recent;
+  }
 
   return prisma.userNotification.create({
     data: {
@@ -32,6 +43,7 @@ async function create(senderId, receiverId, type, message) {
     },
   });
 }
+
 
 function listByUser(userId, { page, limit }) {
   const where = { receiverId: BigInt(userId) };

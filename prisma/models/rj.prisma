@@ -66,23 +66,24 @@ model RJ {
   updatedBy   Admin?         @relation("RJUpdatedBy", fields: [updatedById], references: [id])
   verifiedBy  Admin?         @relation("RJVerifiedBy", fields: [verifiedById], references: [id])
 
-  categories      RJCategoryMap[]
-  statusHistory   RJStatusHistory[]
-  sessions        RJDeviceSession[]
-  offlineLogs     RJOfflineLog[]
-  callsAsRj       RJCallSession[]
-  wallet          RJWallet?
-  walletTxns      RJWalletTransaction[]
-  ringTxns        RJRingTransaction[]
-  ringConversions RJRingConversion[]
-  payouts         RJPayout[]
-  reviews         RJReview[]
-  performance     RJPerformanceSnapshot[]
-  badges          RJBadge[]
-  bankAccounts    RJBankAccount[]
-  activityLogs    RJActivityLog[]
-  adminNotes      RJAdminNote[]
-  interests       RJInterest[]
+  categories         RJCategoryMap[]
+  statusHistory      RJStatusHistory[]
+  sessions           RJDeviceSession[]
+  offlineLogs        RJOfflineLog[]
+  callsAsRj          RJCallSession[]
+  wallet             RJWallet?
+  walletTxns         RJWalletTransaction[]
+  ringTxns           RJRingTransaction[]
+  ringConversions    RJRingConversion[]
+  payouts            RJPayout[]
+  reviews            RJReview[]
+  performance        RJPerformanceSnapshot[]
+  badges             RJBadge[]
+  bankAccounts       RJBankAccount[]
+  activityLogs       RJActivityLog[]
+  adminNotes         RJAdminNote[]
+  interests          RJInterest[]
+  friendCallSessions FriendCallSession[]
 
   @@index([status])
   @@index([status, availableCallType])
@@ -293,40 +294,46 @@ model RJWalletTransaction {
 // ----------------------------------------------------------------------------
 
 model RJRingTransaction {
-  id                BigInt        @id @default(autoincrement())
-  publicId          String        @unique @default(uuid()) @map("public_id") @db.Uuid
-  rjId              BigInt        @map("rj_id")
-  type              RJRingTxnType
-  rings             BigInt // positive for earn, negative for conversion spend
-  ringsBalanceAfter BigInt        @map("rings_balance_after")
-  callSessionId     BigInt?       @map("call_session_id")
-  conversionId      BigInt?       @map("conversion_id")
-  description       String?
-  initiatedById     BigInt?       @map("initiated_by") // set only for manual admin adjustment
-  createdAt         DateTime      @default(now()) @map("created_at")
+  id                  BigInt        @id @default(autoincrement())
+  publicId            String        @unique @default(uuid()) @map("public_id") @db.Uuid
+  rjId                BigInt        @map("rj_id")
+  type                RJRingTxnType
+  rings               BigInt
+  ringsBalanceAfter   BigInt        @map("rings_balance_after")
+  callSessionId       BigInt?       @map("call_session_id")
+  friendCallSessionId BigInt?       @map("friend_call_session_id")
+  conversionId        BigInt?       @map("conversion_id")
+  description         String?
+  initiatedById       BigInt?       @map("initiated_by")
+  billingTick         Int?          @map("billing_tick")
+  createdAt           DateTime      @default(now()) @map("created_at")
 
-  rj          RJ                @relation(fields: [rjId], references: [id], onDelete: Cascade)
-  conversion  RJRingConversion? @relation(fields: [conversionId], references: [id])
-  initiatedBy Admin?            @relation(fields: [initiatedById], references: [id])
+  rj                RJ                 @relation(fields: [rjId], references: [id], onDelete: Cascade)
+  conversion        RJRingConversion?  @relation(fields: [conversionId], references: [id])
+  initiatedBy       Admin?             @relation(fields: [initiatedById], references: [id])
+  friendCallSession FriendCallSession? @relation(fields: [friendCallSessionId], references: [id], onDelete: SetNull)
 
+  @@unique([friendCallSessionId, billingTick])
   @@index([rjId, createdAt])
   @@index([type])
+  @@index([friendCallSessionId])
   @@map("rj_ring_transactions")
 }
 
 // One row per "Convert to Cash" tap by the RJ. This is what actually moves
 // value from ringsBalance -> RJWallet.balance (withdrawable).
 model RJRingConversion {
-  id                    BigInt   @id @default(autoincrement())
-  publicId              String   @unique @default(uuid()) @map("public_id") @db.Uuid
-  displayCode           String   @unique @map("display_code") @db.VarChar(20) // CNV-10234
-  rjId                  BigInt   @map("rj_id")
-  ringsConverted        BigInt   @map("rings_converted")
-  conversionRateApplied Decimal  @map("conversion_rate_applied") @db.Decimal(10, 4) // rupees per ring, snapshotted at conversion time
-  amountCredited        Decimal  @map("amount_credited") @db.Decimal(14, 2)
-  ringsBalanceAfter     BigInt   @map("rings_balance_after")
-  walletBalanceAfter    Decimal  @map("wallet_balance_after") @db.Decimal(14, 2)
-  createdAt             DateTime @default(now()) @map("created_at")
+  id                    BigInt  @id @default(autoincrement())
+  publicId              String  @unique @default(uuid()) @map("public_id") @db.Uuid
+  displayCode           String  @unique @map("display_code") @db.VarChar(20) // CNV-10234
+  rjId                  BigInt  @map("rj_id")
+  ringsConverted        BigInt  @map("rings_converted")
+  conversionRateApplied Decimal @map("conversion_rate_applied") @db.Decimal(10, 4) // rupees per ring, snapshotted at conversion time
+  amountCredited        Decimal @map("amount_credited") @db.Decimal(14, 2)
+  ringsBalanceAfter     BigInt  @map("rings_balance_after")
+  walletBalanceAfter    Decimal @map("wallet_balance_after") @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now()) @map("created_at")
 
   rj       RJ                  @relation(fields: [rjId], references: [id], onDelete: Cascade)
   ringTxns RJRingTransaction[]

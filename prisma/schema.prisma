@@ -221,6 +221,70 @@ enum CallType {
   @@map("call_type")
 }
 
+enum FriendCallType {
+  audio
+  video
+
+  @@map("friend_call_type")
+}
+
+enum FriendCallStatus {
+  ringing
+  accepted
+  rejected
+  cancelled
+  missed
+  ended
+
+  @@map("friend_call_status")
+}
+
+model FriendCallSession {
+  id       BigInt @id @default(autoincrement())
+  publicId String @unique @default(uuid()) @map("public_id") @db.Uuid
+
+  // Male user who initiates and pays for the call
+  callerId BigInt @map("caller_id")
+
+  // RJ's User ID
+  receiverId BigInt @map("receiver_id")
+
+  // RJ profile ID for earnings
+  rjId BigInt @map("rj_id")
+
+  callType FriendCallType
+  status   FriendCallStatus @default(ringing)
+
+  // Billing information
+  coinRatePerMinute   Int @map("coin_rate_per_minute")
+  rjEarnRatePerMinute Int @map("rj_earn_rate_per_minute")
+
+  coinsSpent     BigInt  @default(0) @map("coins_spent")
+  earningsAmount Decimal @default(0) @map("earnings_amount") @db.Decimal(14, 2)
+
+  // Call lifecycle
+  createdAt  DateTime  @default(now()) @map("created_at")
+  acceptedAt DateTime? @map("accepted_at")
+  startedAt  DateTime? @map("started_at")
+  endedAt    DateTime? @map("ended_at")
+
+  durationSecs Int?    @map("duration_secs")
+  endReason    String? @map("end_reason") @db.VarChar(50)
+
+  caller   User @relation("FriendCallCaller", fields: [callerId], references: [id], onDelete: Cascade)
+  receiver User @relation("FriendCallReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  rj RJ @relation(fields: [rjId], references: [id], onDelete: Cascade)
+
+  ringTransactions RJRingTransaction[]
+
+  @@index([callerId, status, createdAt])
+  @@index([receiverId, status, createdAt])
+  @@index([rjId, startedAt])
+  @@index([status, createdAt])
+  @@map("friend_call_sessions")
+}
+
 // How the two parties were connected — random queue, a User directly
 // targeting one RJ, or a User targeting nearby RJs by location.
 enum CallMode {
@@ -409,4 +473,59 @@ model RewardLedger {
   @@unique([actorType, actorId, rewardKey])
   @@index([actorType, actorId, createdAt])
   @@map("reward_ledger")
+}
+
+model UserBlock {
+  id            BigInt   @id @default(autoincrement())
+  blockerId     BigInt   @map("blocker_id")
+  blockedUserId BigInt   @map("blocked_user_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  blocker     User @relation("UserBlockActor", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedUser User @relation("UserBlockTarget", fields: [blockedUserId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedUserId], name: "uq_user_block_pair")
+  @@index([blockedUserId])
+  @@map("user_blocks")
+}
+
+model ConversationMute {
+  id             BigInt   @id @default(autoincrement())
+  userId         BigInt   @map("user_id")
+  conversationId BigInt   @map("conversation_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, conversationId], name: "uq_conversation_mute")
+  @@index([conversationId])
+  @@map("conversation_mutes")
+}
+
+model UserReport {
+  id             BigInt  @id @default(autoincrement())
+  reporterId     BigInt  @map("reporter_id")
+  reportedUserId BigInt  @map("reported_user_id")
+  conversationId BigInt? @map("conversation_id")
+  messageId      BigInt? @map("message_id")
+
+  reason      String           @db.VarChar(100)
+  description String?          @db.Text
+  status      ChatReportStatus @default(open)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  reporter     User          @relation("UserReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser User          @relation("UserReportTarget", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  message      Message?      @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([reporterId, createdAt])
+  @@index([reportedUserId, createdAt])
+  @@index([status, createdAt])
+  @@index([conversationId])
+  @@index([messageId])
+  @@map("user_reports")
 }

@@ -8,6 +8,25 @@ enum FriendshipStatus {
   @@map("friendship_status")
 }
 
+enum ChatMessageType {
+  text
+  image
+  video
+  audio
+  file
+
+  @@map("chat_message_type")
+}
+
+enum ChatReportStatus {
+  open
+  reviewing
+  action_taken
+  dismissed
+
+  @@map("chat_report_status")
+}
+
 enum FriendshipHistoryAction {
   request_sent
   request_accepted
@@ -82,23 +101,46 @@ model Conversation {
   user2    User      @relation("ConversationUser2", fields: [userId2], references: [id], onDelete: Cascade)
   messages Message[]
 
+  mutes   ConversationMute[]
+  reports UserReport[]
+
   @@unique([userId1, userId2], name: "uq_conversation_pair")
   @@map("conversations")
 }
 
 model Message {
-  id             BigInt   @id @default(autoincrement())
-  conversationId BigInt   @map("conversation_id")
-  senderId       BigInt   @map("sender_id")
-  content        String   @db.Text
-  isDeleted      Boolean  @default(false) @map("is_deleted")
-  sentAt         DateTime @default(now()) @map("sent_at")
+  id             BigInt @id @default(autoincrement())
+  conversationId BigInt @map("conversation_id")
+  senderId       BigInt @map("sender_id")
+
+  // Text content or optional media caption
+  content String? @db.Text
+
+  // Message type
+  messageType ChatMessageType @default(text) @map("message_type")
+
+  // Cloudinary media information
+  mediaUrl          String? @map("media_url") @db.Text
+  mediaPublicId     String? @map("media_public_id") @db.VarChar(255)
+  mediaResourceType String? @map("media_resource_type") @db.VarChar(20)
+  mediaMimeType     String? @map("media_mime_type") @db.VarChar(150)
+  mediaName         String? @map("media_name") @db.VarChar(255)
+  mediaSize         BigInt? @map("media_size")
+  mediaFormat       String? @map("media_format") @db.VarChar(50)
+
+  // Audio/video duration in seconds
+  duration Int?
+
+  isDeleted Boolean  @default(false) @map("is_deleted")
+  sentAt    DateTime @default(now()) @map("sent_at")
 
   conversation Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender       User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
   reads        MessageRead[]
+  reports      UserReport[]
 
   @@index([conversationId, sentAt])
+  @@index([senderId, sentAt])
   @@map("messages")
 }
 

@@ -58,17 +58,25 @@ const { userChatRouter, rjChatRouter } = require("../modules/chat/chat.routes");
 const lifestyleCategoryRoutes = require("../modules/lifestyleCategory/lifestyleCategory.routes");
 const userPhotoRoutes = require("../modules/userPhoto/userPhoto.routes");
 const lifestyleRoutes = require("../modules/lifestyle/lifestyle.routes");
-
+const friendCallRoutes = require("../modules/calls/friendCall/friendCall.routes");
 const userLifestyleRoutes = require("../modules/userLifestyle/userLifestyle.routes");
 const likeMindedRoutes = require("../modules/likeMinded/likeMinded.routes");
-
+const {
+  userChatOptionsRouter,
+  rjChatOptionsRouter,
+} = require("../modules/chatOptions/chatoptions.routes");
 const cmsRoutes = require("../modules/cms/cms.routes");
 const cmsPublicRoutes = require("../modules/cms/cms.public.routes");
 const faqCategoryRoutes = require("../modules/faqCategory/faqCategory.routes");
 const faqRoutes = require("../modules/faq/faq.routes");
 const faqPublicRoutes = require("../modules/faq/faq.public.routes");
+const {
+  userBlocksRouter,
+  rjBlocksRouter,
+} = require("../modules/blocks/block.routes");
 
 const rewardsRoutes = require("../modules/rewards/rewards.routes");
+
 
 const router = express.Router();
 
@@ -91,6 +99,8 @@ router.use("/user/auth", userAuthRoutes);
 router.use("/user/profile", userProfileRoutes);
 router.use("/user/photos", userPhotoRoutes);
 router.use("/rj/calls", rjCallsRouter);
+router.use("/user/blocks", userBlocksRouter);
+router.use("/rj/blocks", rjBlocksRouter);
 // These five MUST be registered before router.use("/rj", rjProfileRoutes)
 // below. Express's router.use(path, ...) matches by prefix, so "/rj" alone
 // would otherwise swallow every "/rj/friends/...", "/rj/notifications/...",
@@ -110,6 +120,7 @@ router.use("/rj/chat", rjChatRouter);
 router.use("/rj/rings", rjRingsRouter);
 router.use("/rj/bank-accounts", bankAccountRoutes);
 router.use("/rj", rjProfileRoutes);
+router.use("/rj/chatoptions", rjChatOptionsRouter);
 router.use("/rj-applications", adminApplicationRouter);
 router.use("/user/rj-applications", userApplicationRouter);
 router.use("/admin/rj-ring-settings", adminRingSettingsRouter);
@@ -128,6 +139,7 @@ router.use("/user/coins", userCoinRoutes);
 router.use("/user/plans", userPlanPurchaseRoutes);
 router.use("/recharge-offers", offersRoutes);
 router.use("/payments", paymentsRoutes);
+
 router.use("/payment-gateways", paymentGatewayRoutes);
 router.use("/refunds", refundsRoutes);
 router.use("/payment-logs", paymentLogsRoutes);
@@ -138,8 +150,9 @@ router.use("/admin/calls", adminCallsRouter);
 router.use("/user/friends", userFriendsRouter);
 router.use("/user/notifications", userNotificationsRouter);
 router.use("/user/chat", userChatRouter);
+router.use("/user/chatoptions", userChatOptionsRouter);
 router.use("/admin/lifestyle-categories", lifestyleCategoryRoutes);
-
+router.use("/friend-calls", friendCallRoutes);
 router.use("/admin/lifestyles", lifestyleRoutes);
 
 router.use("/user-lifestyles", userLifestyleRoutes);
