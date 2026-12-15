@@ -10,6 +10,7 @@ const notificationService = require("../notifications/notification.service");
 const {
   NOTIFICATION_TYPES,
 } = require("../notifications/notification.constants");
+const blockService = require("../blocks/block.service");
 
 // --------------------------------------------------
 // SOCKET HELPERS
@@ -99,6 +100,11 @@ async function sendRequest(fromUserId, toUserId) {
       "You can't friend-request yourself"
     );
   }
+
+  await blockService.assertUsersNotBlocked(
+  fromUserId,
+  toUserId
+);
 
   const target = await repo.findUserSummary(toUserId);
 
@@ -218,6 +224,7 @@ async function sendRequest(fromUserId, toUserId) {
 // ACCEPT FRIEND REQUEST
 // --------------------------------------------------
 
+
 async function acceptRequest(requestPublicId, accepterUserId) {
   const pending = await repo.findPendingByPublicId(requestPublicId);
 
@@ -227,6 +234,14 @@ async function acceptRequest(requestPublicId, accepterUserId) {
       "Request not found"
     );
   }
+
+  const requesterId = pending.requestedById.toString();
+
+  // Check blocking BEFORE accepting the friendship.
+  await blockService.assertUsersNotBlocked(
+    accepterUserId,
+    requesterId
+  );
 
   const accepted = await repo.acceptRequest(
     requestPublicId,
@@ -239,8 +254,6 @@ async function acceptRequest(requestPublicId, accepterUserId) {
       "No pending request to accept"
     );
   }
-
-  const requesterId = pending.requestedById.toString();
 
   await notificationService.deleteFriendRequestNotification(
     requesterId,
@@ -262,6 +275,7 @@ async function acceptRequest(requestPublicId, accepterUserId) {
 
   return serializeAcceptedFriendship(accepted, accepterUserId);
 }
+
 
 // --------------------------------------------------
 // REJECT FRIEND REQUEST
@@ -398,6 +412,11 @@ async function getStatus(meId, otherId) {
       state: "SELF",
     };
   }
+
+  await blockService.assertUsersNotBlocked(
+  meId,
+  otherId
+);
 
   const friendship = await repo.findByPair(meId, otherId);
 

@@ -70,6 +70,20 @@ model User {
   conversationsAsUser1 Conversation[] @relation("ConversationUser1")
   conversationsAsUser2 Conversation[] @relation("ConversationUser2")
 
+  // Chat block relations
+  blocksCreated  UserBlock[] @relation("UserBlockActor")
+  blocksReceived UserBlock[] @relation("UserBlockTarget")
+
+  // Conversation mute relations
+  conversationMutes ConversationMute[]
+
+  // Chat report relations
+  reportsCreated  UserReport[] @relation("UserReportReporter")
+  reportsReceived UserReport[] @relation("UserReportTarget")
+
+  friendCallsAsCaller   FriendCallSession[] @relation("FriendCallCaller")
+  friendCallsAsReceiver FriendCallSession[] @relation("FriendCallReceiver")
+
   // Chat messages
   messagesSent Message[]
 

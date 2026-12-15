@@ -1,32 +1,44 @@
+
 // src/modules/chat/chat.repository.js
+
 const { prisma } = require("../../config/database");
 
-const USER_SUMMARY_SELECT = { id: true, publicId: true, fullName: true, avatarUrl: true };
+const USER_SUMMARY_SELECT = {
+  id: true,
+  publicId: true,
+  fullName: true,
+  avatarUrl: true,
+};
 
 function normalizePair(a, b) {
   const x = BigInt(a);
   const y = BigInt(b);
-  return x < y ? { userId1: x, userId2: y } : { userId1: y, userId2: x };
+
+  return x < y
+    ? { userId1: x, userId2: y }
+    : { userId1: y, userId2: x };
 }
 
-// Self-contained, like the reference app's chatModel.areFriends — this
-// module doesn't reach into friends.repository.js, it queries the
-// Friendship table directly. Keeps "can these two chat" independently
-// verifiable at the point messages are actually sent/read, rather than
-// trusting a decision made earlier by a different module.
 async function areFriends(userA, userB) {
   const { userId1, userId2 } = normalizePair(userA, userB);
+
   const friendship = await prisma.friendship.findUnique({
-    where: { uq_friendship_pair: { userId1, userId2 } },
+    where: {
+      uq_friendship_pair: { userId1, userId2 },
+    },
     select: { status: true },
   });
+
   return friendship?.status === "accepted";
 }
 
 async function getOrCreateConversation(userA, userB) {
   const { userId1, userId2 } = normalizePair(userA, userB);
+
   return prisma.conversation.upsert({
-    where: { uq_conversation_pair: { userId1, userId2 } },
+    where: {
+      uq_conversation_pair: { userId1, userId2 },
+    },
     create: { userId1, userId2 },
     update: {},
   });
@@ -34,87 +46,172 @@ async function getOrCreateConversation(userA, userB) {
 
 function findConversation(userA, userB) {
   const { userId1, userId2 } = normalizePair(userA, userB);
-  return prisma.conversation.findUnique({ where: { uq_conversation_pair: { userId1, userId2 } } });
+
+  return prisma.conversation.findUnique({
+    where: {
+      uq_conversation_pair: { userId1, userId2 },
+    },
+  });
 }
 
 function findConversationById(conversationId) {
-  return prisma.conversation.findUnique({ where: { id: BigInt(conversationId) } });
+  return prisma.conversation.findUnique({
+    where: { id: BigInt(conversationId) },
+  });
 }
 
 function insertMessage(conversationId, senderId, content) {
   return prisma.message.create({
-    data: { conversationId: BigInt(conversationId), senderId: BigInt(senderId), content },
+    data: {
+      conversationId: BigInt(conversationId),
+      senderId: BigInt(senderId),
+      content,
+      messageType: "text",
+    },
   });
 }
 
-// Fetches newest-first then the service reverses to chronological order —
-// same shape as the reference app's getMessages. `reads` here is "who has
-// read this message" (at most the one other participant in a 1:1 chat), so
-// the service can tell whether a message I sent has been seen.
+// Creates a media message after the file has been uploaded to Cloudinary.
+function insertMediaMessage(conversationId, senderId, media, caption = null) {
+  return prisma.message.create({
+    data: {
+      conversationId: BigInt(conversationId),
+      senderId: BigInt(senderId),
+      content: caption,
+      messageType: media.messageType,
+      mediaUrl: media.mediaUrl,
+      mediaPublicId: media.mediaPublicId,
+      mediaResourceType: media.mediaResourceType,
+      mediaMimeType: media.mediaMimeType,
+      mediaName: media.mediaName,
+      mediaSize: media.mediaSize,
+      mediaFormat: media.mediaFormat,
+      duration: media.duration,
+    },
+  });
+}
+
 function getMessages(conversationId, { limit, offset }) {
   return prisma.message.findMany({
-    where: { conversationId: BigInt(conversationId), isDeleted: false },
+    where: {
+      conversationId: BigInt(conversationId),
+      isDeleted: false,
+    },
     orderBy: { sentAt: "desc" },
     take: limit,
     skip: offset,
-    include: { reads: { select: { userId: true } } },
+    include: {
+      reads: {
+        select: { userId: true },
+      },
+    },
   });
 }
+
 
 function findMessageById(messageId) {
-  return prisma.message.findUnique({ where: { id: BigInt(messageId) } });
+  return prisma.message.findUnique({
+    where: { id: BigInt(messageId) },
+    include: {
+      conversation: {
+        select: {
+          userId1: true,
+          userId2: true,
+        },
+      },
+    },
+  });
 }
 
+// Soft-delete only the sender's own message.
+// Return media metadata so the service can clean up Cloudinary.
 async function deleteMessage(messageId, senderId) {
-  const result = await prisma.message.updateMany({
-    where: { id: BigInt(messageId), senderId: BigInt(senderId) },
-    data: { isDeleted: true },
+  const id = BigInt(messageId);
+  const ownerId = BigInt(senderId);
+
+  return prisma.$transaction(async (tx) => {
+    const message = await tx.message.findFirst({
+      where: {
+        id,
+        senderId: ownerId,
+        isDeleted: false,
+      },
+      select: {
+        id: true,
+        mediaPublicId: true,
+        mediaResourceType: true,
+      },
+    });
+
+    if (!message) return null;
+
+    const result = await tx.message.updateMany({
+      where: {
+        id,
+        senderId: ownerId,
+        isDeleted: false,
+      },
+      data: {
+        isDeleted: true,
+      },
+    });
+
+    return result.count > 0 ? message : null;
   });
-  return result.count > 0;
 }
 
 function markRead(messageId, userId) {
   return prisma.messageRead.upsert({
-    where: { messageId_userId: { messageId: BigInt(messageId), userId: BigInt(userId) } },
-    create: { messageId: BigInt(messageId), userId: BigInt(userId) },
+    where: {
+      messageId_userId: {
+        messageId: BigInt(messageId),
+        userId: BigInt(userId),
+      },
+    },
+    create: {
+      messageId: BigInt(messageId),
+      userId: BigInt(userId),
+    },
     update: {},
   });
 }
 
-// Marks every not-yet-read (by me) message in the conversation that I did
-// NOT send as read. createMany + skipDuplicates instead of a loop of
-// upserts — one round trip regardless of how many messages are unread.
 async function markConversationRead(conversationId, userId) {
   const unread = await prisma.message.findMany({
     where: {
       conversationId: BigInt(conversationId),
       senderId: { not: BigInt(userId) },
       isDeleted: false,
-      reads: { none: { userId: BigInt(userId) } },
+      reads: {
+        none: { userId: BigInt(userId) },
+      },
     },
-    select: { id: true, senderId: true },
+    select: {
+      id: true,
+      senderId: true,
+    },
   });
 
   if (unread.length === 0) return [];
 
   await prisma.messageRead.createMany({
-    data: unread.map((m) => ({ messageId: m.id, userId: BigInt(userId) })),
+    data: unread.map((message) => ({
+      messageId: message.id,
+      userId: BigInt(userId),
+    })),
     skipDuplicates: true,
   });
 
-  return unread; // so the caller can tell each sender their message was read
+  return unread;
 }
 
-// Chat list overview: every conversation this user is in, its other
-// participant, the last message, and how many messages are unread for me.
-// Built as a handful of plain queries rather than one large raw SQL join
-// (unlike the reference app's chatListModel) — conversation counts per
-// user are small, so N+1-ish here is not a real cost, and it stays
-// readable/portable across Postgres without hand-tuned SQL.
 async function listConversationsForUser(userId) {
   const id = BigInt(userId);
+
   const conversations = await prisma.conversation.findMany({
-    where: { OR: [{ userId1: id }, { userId2: id }] },
+    where: {
+      OR: [{ userId1: id }, { userId2: id }],
+    },
     include: {
       user1: { select: USER_SUMMARY_SELECT },
       user2: { select: USER_SUMMARY_SELECT },
@@ -122,22 +219,33 @@ async function listConversationsForUser(userId) {
   });
 
   return Promise.all(
-    conversations.map(async (c) => {
+    conversations.map(async (conversation) => {
       const [lastMessage, unreadCount] = await Promise.all([
         prisma.message.findFirst({
-          where: { conversationId: c.id, isDeleted: false },
+          where: {
+            conversationId: conversation.id,
+            isDeleted: false,
+          },
           orderBy: { sentAt: "desc" },
         }),
+
         prisma.message.count({
           where: {
-            conversationId: c.id,
+            conversationId: conversation.id,
             senderId: { not: id },
             isDeleted: false,
-            reads: { none: { userId: id } },
+            reads: {
+              none: { userId: id },
+            },
           },
         }),
       ]);
-      return { conversation: c, lastMessage, unreadCount };
+
+      return {
+        conversation,
+        lastMessage,
+        unreadCount,
+      };
     })
   );
 }
@@ -149,6 +257,7 @@ module.exports = {
   findConversation,
   findConversationById,
   insertMessage,
+  insertMediaMessage,
   getMessages,
   findMessageById,
   deleteMessage,

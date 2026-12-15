@@ -1,13 +1,12 @@
+
 const Joi = require("joi");
 
-// Targeting a person to friend-request uses their raw User.id, matching the
-// existing convention for "pick a target actor" endpoints elsewhere in this
-// project (e.g. calls' POST /user/calls/direct/:rjId). Acting on a specific
-// friendship record (accept/reject/cancel) uses its publicId instead,
-// matching calls' sessionPublicId convention — never expose or accept the
-// autoincrement friendship id itself.
+const BIGINT_ID = Joi.string()
+  .pattern(/^[1-9]\d*$/)
+  .required();
+
 const sendRequestSchema = Joi.object({
-  toUserId: Joi.number().integer().positive().required(),
+  toUserId: BIGINT_ID,
 });
 
 const requestPublicIdSchema = Joi.object({
@@ -15,11 +14,11 @@ const requestPublicIdSchema = Joi.object({
 });
 
 const otherUserIdParamSchema = Joi.object({
-  otherUserId: Joi.number().integer().positive().required(),
+  otherUserId: BIGINT_ID,
 });
 
 const unfriendSchema = Joi.object({
-  otherUserId: Joi.number().integer().positive().required(),
+  otherUserId: BIGINT_ID,
 });
 
 const listQuerySchema = Joi.object({

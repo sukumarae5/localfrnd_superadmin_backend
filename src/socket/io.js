@@ -23,6 +23,10 @@ const socketAuthMiddleware = require("./socketAuth.middleware");
 const { registerPresenceHandlers } = require("./presence.socket");
 const { registerCallHandlers } = require("./call.socket");
 const { registerChatHandlers } = require("./chat.socket");
+const {
+  registerFriendCallHandlers,
+} = require("./friendCall.socket");
+
 
 let ioInstance = null;
 
@@ -51,6 +55,7 @@ function initSocket(httpServer) {
   registerPresenceHandlers(io);
   registerCallHandlers(io);
   registerChatHandlers(io);
+  registerFriendCallHandlers(io);
   
   ioInstance = io;
   return io;
