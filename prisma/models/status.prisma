@@ -1,0 +1,63 @@
+// Social "Status" (WhatsApp-style, 24-hour, friends-only).
+//
+// NOT related to the RJ presence module (/api/rj-status) or the UserStatus
+// enum (account state). Models are named Status / StatusView; tables are
+// "statuses" / "status_views".
+//
+// Media is stored as Cloudinary "authenticated" assets. We keep only the
+// public id + resource type and sign a URL per API response, so the raw media
+// URL is never guessable/shareable outside an authorised response.
+
+enum StatusType {
+  IMAGE @map("image")
+  VIDEO @map("video")
+  TEXT  @map("text")
+
+  @@map("status_type")
+}
+
+model Status {
+  id                BigInt     @id @default(autoincrement())
+  publicId          String     @unique @default(uuid()) @map("public_id") @db.Uuid
+  userId            BigInt     @map("user_id")
+  type              StatusType
+
+  // IMAGE / VIDEO only
+  mediaPublicId     String?    @map("media_public_id") @db.VarChar(255)
+  mediaResourceType String?    @map("media_resource_type") @db.VarChar(20)
+  mediaMimeType     String?    @map("media_mime_type") @db.VarChar(150)
+  mediaSize         BigInt?    @map("media_size")
+  duration          Int?       // video length in seconds
+
+  caption           String?    @db.VarChar(700)
+
+  // TEXT only
+  textContent       String?    @map("text_content") @db.VarChar(700)
+  backgroundColor   String?    @map("background_color") @db.VarChar(9)
+
+  createdAt         DateTime   @default(now()) @map("created_at")
+  expiresAt         DateTime   @map("expires_at")
+
+  user  User         @relation("UserStatuses", fields: [userId], references: [id], onDelete: Cascade)
+  views StatusView[]
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+  @@map("statuses")
+}
+
+model StatusView {
+  id       BigInt   @id @default(autoincrement())
+  statusId BigInt   @map("status_id")
+  viewerId BigInt   @map("viewer_id")
+  viewedAt DateTime @default(now()) @map("viewed_at")
+
+  status Status @relation(fields: [statusId], references: [id], onDelete: Cascade)
+  viewer User   @relation("UserStatusViews", fields: [viewerId], references: [id], onDelete: Cascade)
+
+  // One row per (status, viewer): re-opening never creates a duplicate.
+  @@unique([statusId, viewerId])
+  @@index([viewerId])
+  @@index([statusId, viewedAt])
+  @@map("status_views")
+}

@@ -59,6 +59,7 @@ const lifestyleCategoryRoutes = require("../modules/lifestyleCategory/lifestyleC
 const userPhotoRoutes = require("../modules/userPhoto/userPhoto.routes");
 const lifestyleRoutes = require("../modules/lifestyle/lifestyle.routes");
 const friendCallRoutes = require("../modules/calls/friendCall/friendCall.routes");
+const statusRoutes = require("../modules/status/status.routes");
 const userLifestyleRoutes = require("../modules/userLifestyle/userLifestyle.routes");
 const likeMindedRoutes = require("../modules/likeMinded/likeMinded.routes");
 const {
@@ -153,6 +154,8 @@ router.use("/user/chat", userChatRouter);
 router.use("/user/chatoptions", userChatOptionsRouter);
 router.use("/admin/lifestyle-categories", lifestyleCategoryRoutes);
 router.use("/friend-calls", friendCallRoutes);
+// Social status (24h, friends-only). NOT the RJ presence module (/rj-status).
+router.use("/status", statusRoutes);
 router.use("/admin/lifestyles", lifestyleRoutes);
 
 router.use("/user-lifestyles", userLifestyleRoutes);

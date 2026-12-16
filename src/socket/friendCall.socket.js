@@ -257,12 +257,19 @@ function registerFriendCallHandlers(io) {
         }
 
         const room = friendRoom(sessionId);
+
+        // Was this exact socket already in the room? (a second call screen /
+        // a repeated join must not look like a new participant arriving)
+        const alreadyInRoom = socket.rooms.has(room);
+
         await socket.join(room);
 
         const size = io.sockets.adapter.rooms.get(room)?.size || 0;
-        // payload.rejoin = silent re-join after a socket reconnect: do not
-        // announce "ready" again (it would trigger a second WebRTC offer).
-        if (size >= 2 && !payload.rejoin) {
+        // "ready" makes the caller create a WebRTC offer, so it must be sent
+        // ONCE per new participant. Repeating it made the caller send several
+        // offers and the receiver failed with "Called in wrong state: stable".
+        // payload.rejoin = silent re-join after a socket reconnect: no "ready".
+        if (size >= 2 && !payload.rejoin && !alreadyInRoom) {
           io.to(room).emit("friend-call:ready", { sessionId });
         }
 

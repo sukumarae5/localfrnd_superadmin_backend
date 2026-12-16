@@ -1,4 +1,3 @@
-
 // src/modules/chat/chat.service.js
 
 const ApiError = require("../../utils/apiError.util");
@@ -6,6 +5,7 @@ const { HTTP_STATUS } = require("../../constants");
 const blockService = require("../blocks/block.service");
 const repo = require("./chat.repository");
 const chatMediaService = require("./chatMedia.service");
+const chatPresence = require("../../socket/chatPresence");
 
 const {
   DEFAULT_MESSAGE_PAGE_SIZE,
@@ -26,7 +26,7 @@ function serializeUserSummary(user) {
 
 function serializeMessage(message, meId) {
   const readByOther = (message.reads || []).some(
-    (read) => read.userId !== BigInt(message.senderId)
+    (read) => read.userId !== BigInt(message.senderId),
   );
 
   return {
@@ -51,10 +51,7 @@ function serializeMessage(message, meId) {
 
     sentAt: message.sentAt,
 
-    isRead:
-      String(message.senderId) === String(meId)
-        ? readByOther
-        : undefined,
+    isRead: String(message.senderId) === String(meId) ? readByOther : undefined,
 
     // Only meaningful for the sender's own messages (tick rendering).
     // A message that was read is always delivered.
@@ -72,10 +69,7 @@ async function assertFriends(userA, userB) {
   const allowed = await repo.areFriends(userA, userB);
 
   if (!allowed) {
-    throw new ApiError(
-      HTTP_STATUS.FORBIDDEN,
-      "You can only chat with friends"
-    );
+    throw new ApiError(HTTP_STATUS.FORBIDDEN, "You can only chat with friends");
   }
 }
 
@@ -83,38 +77,25 @@ async function sendMessage(senderId, receiverId, content) {
   const trimmed = (content || "").trim();
 
   if (!trimmed) {
-    throw new ApiError(
-      HTTP_STATUS.BAD_REQUEST,
-      "Message content is required"
-    );
+    throw new ApiError(HTTP_STATUS.BAD_REQUEST, "Message content is required");
   }
 
   if (trimmed.length > MAX_MESSAGE_LENGTH) {
     throw new ApiError(
       HTTP_STATUS.BAD_REQUEST,
-      `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`
+      `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`,
     );
   }
 
   await assertFriends(senderId, receiverId);
 
-  const conversation = await repo.getOrCreateConversation(
-    senderId,
-    receiverId
-  );
+  const conversation = await repo.getOrCreateConversation(senderId, receiverId);
 
-  const message = await repo.insertMessage(
-    conversation.id,
-    senderId,
-    trimmed
-  );
+  const message = await repo.insertMessage(conversation.id, senderId, trimmed);
 
   return {
     conversationId: conversation.id.toString(),
-    message: serializeMessage(
-      { ...message, reads: [] },
-      senderId
-    ),
+    message: serializeMessage({ ...message, reads: [] }, senderId),
   };
 }
 
@@ -136,49 +117,39 @@ async function uploadMediaMessage(
   receiverId,
   file,
   category,
-  caption = null
+  caption = null,
 ) {
   if (!file || !file.buffer) {
     throw new ApiError(
       HTTP_STATUS.BAD_REQUEST,
-      "Please select a file to upload"
+      "Please select a file to upload",
     );
   }
 
   const messageType = getMessageType(category);
 
   if (!messageType) {
-    throw new ApiError(
-      HTTP_STATUS.BAD_REQUEST,
-      "Unsupported chat media type"
-    );
+    throw new ApiError(HTTP_STATUS.BAD_REQUEST, "Unsupported chat media type");
   }
 
-  const trimmedCaption =
-    typeof caption === "string" ? caption.trim() : null;
+  const trimmedCaption = typeof caption === "string" ? caption.trim() : null;
 
   if (trimmedCaption && trimmedCaption.length > MAX_MESSAGE_LENGTH) {
     throw new ApiError(
       HTTP_STATUS.BAD_REQUEST,
-      `Caption is too long (max ${MAX_MESSAGE_LENGTH} characters)`
+      `Caption is too long (max ${MAX_MESSAGE_LENGTH} characters)`,
     );
   }
 
   // Verify friendship before storing anything in Cloudinary.
   await assertFriends(senderId, receiverId);
 
-  const conversation = await repo.getOrCreateConversation(
-    senderId,
-    receiverId
-  );
+  const conversation = await repo.getOrCreateConversation(senderId, receiverId);
 
   let uploadedMedia = null;
 
   try {
-    uploadedMedia = await chatMediaService.uploadChatMedia(
-      file,
-      category
-    );
+    uploadedMedia = await chatMediaService.uploadChatMedia(file, category);
 
     const message = await repo.insertMediaMessage(
       conversation.id,
@@ -187,22 +158,19 @@ async function uploadMediaMessage(
         ...uploadedMedia,
         messageType,
       },
-      trimmedCaption || null
+      trimmedCaption || null,
     );
 
     return {
       conversationId: conversation.id.toString(),
-      message: serializeMessage(
-        { ...message, reads: [] },
-        senderId
-      ),
+      message: serializeMessage({ ...message, reads: [] }, senderId),
     };
   } catch (error) {
     // If upload succeeded but message creation failed, clean up the asset.
     if (uploadedMedia?.mediaPublicId) {
       await chatMediaService.deleteChatMedia(
         uploadedMedia.mediaPublicId,
-        uploadedMedia.mediaResourceType
+        uploadedMedia.mediaResourceType,
       );
     }
 
@@ -218,15 +186,12 @@ async function getMessages(meId, otherUserId, query) {
 
   const limit = Math.min(
     requestedLimit || DEFAULT_MESSAGE_PAGE_SIZE,
-    MAX_MESSAGE_PAGE_SIZE
+    MAX_MESSAGE_PAGE_SIZE,
   );
 
   const offset = requestedOffset || 0;
 
-  const conversation = await repo.getOrCreateConversation(
-    meId,
-    otherUserId
-  );
+  const conversation = await repo.getOrCreateConversation(meId, otherUserId);
 
   const messages = await repo.getMessages(conversation.id, {
     limit,
@@ -247,17 +212,14 @@ async function deleteMessage(messageId, userId) {
   if (!deletedMessage) {
     throw new ApiError(
       HTTP_STATUS.FORBIDDEN,
-      "You can only delete your own messages"
+      "You can only delete your own messages",
     );
   }
 
-  if (
-    deletedMessage.mediaPublicId &&
-    deletedMessage.mediaResourceType
-  ) {
+  if (deletedMessage.mediaPublicId && deletedMessage.mediaResourceType) {
     await chatMediaService.deleteChatMedia(
       deletedMessage.mediaPublicId,
-      deletedMessage.mediaResourceType
+      deletedMessage.mediaResourceType,
     );
   }
 
@@ -268,10 +230,7 @@ async function markConversationRead(conversationId, userId) {
   const conversation = await repo.findConversationById(conversationId);
 
   if (!conversation) {
-    throw new ApiError(
-      HTTP_STATUS.NOT_FOUND,
-      "Conversation not found"
-    );
+    throw new ApiError(HTTP_STATUS.NOT_FOUND, "Conversation not found");
   }
 
   const currentUserId = BigInt(userId);
@@ -280,28 +239,17 @@ async function markConversationRead(conversationId, userId) {
     conversation.userId1 !== currentUserId &&
     conversation.userId2 !== currentUserId
   ) {
-    throw new ApiError(
-      HTTP_STATUS.FORBIDDEN,
-      "Not your conversation"
-    );
+    throw new ApiError(HTTP_STATUS.FORBIDDEN, "Not your conversation");
   }
 
   const otherUserId =
-  conversation.userId1 === currentUserId
-    ? conversation.userId2
-    : conversation.userId1;
+    conversation.userId1 === currentUserId
+      ? conversation.userId2
+      : conversation.userId1;
 
-await blockService.assertUsersNotBlocked(
-  currentUserId,
-  otherUserId
-);
+  await blockService.assertUsersNotBlocked(currentUserId, otherUserId);
 
-  const nowRead = await repo.markConversationRead(
-    conversationId,
-    userId
-  );
-
-  
+  const nowRead = await repo.markConversationRead(conversationId, userId);
 
   return {
     conversationId: String(conversationId),
@@ -314,10 +262,7 @@ async function markMessageRead(messageId, userId) {
   const message = await repo.findMessageById(messageId);
 
   if (!message || message.isDeleted) {
-    throw new ApiError(
-      HTTP_STATUS.NOT_FOUND,
-      "Message not found"
-    );
+    throw new ApiError(HTTP_STATUS.NOT_FOUND, "Message not found");
   }
 
   const currentUserId = BigInt(userId);
@@ -326,24 +271,17 @@ async function markMessageRead(messageId, userId) {
     message.conversation.userId1 !== currentUserId &&
     message.conversation.userId2 !== currentUserId
   ) {
-    throw new ApiError(
-      HTTP_STATUS.FORBIDDEN,
-      "Not your conversation"
-    );
+    throw new ApiError(HTTP_STATUS.FORBIDDEN, "Not your conversation");
   }
 
   if (message.senderId === currentUserId) {
     throw new ApiError(
       HTTP_STATUS.BAD_REQUEST,
-      "You cannot mark your own message as read"
+      "You cannot mark your own message as read",
     );
   }
 
-
-  await blockService.assertUsersNotBlocked(
-  currentUserId,
-  message.senderId
-);
+  await blockService.assertUsersNotBlocked(currentUserId, message.senderId);
 
   await repo.markRead(messageId, userId);
 
@@ -402,13 +340,10 @@ async function openConversation(myUserId, otherUserId) {
 
   const conversation = await repo.getOrCreateConversation(
     myUserId,
-    otherUserId
+    otherUserId,
   );
 
-  const result = await markConversationRead(
-    conversation.id,
-    myUserId
-  );
+  const result = await markConversationRead(conversation.id, myUserId);
 
   return {
     conversationId: conversation.id.toString(),
@@ -445,6 +380,19 @@ async function listConversations(userId) {
     }
   }
 
+  let presence = {};
+  try {
+    presence = await chatPresence.statusesFor(
+      visibleRows.map(({ conversation }) =>
+        conversation.userId1 === currentUserId
+          ? conversation.userId2
+          : conversation.userId1,
+      ),
+    );
+  } catch (error) {
+    console.error("Chat list presence lookup failed:", error.message);
+  }
+
   return visibleRows
     .map(({ conversation, lastMessage, unreadCount }) => {
       const other =
@@ -452,10 +400,16 @@ async function listConversations(userId) {
           ? conversation.user2
           : conversation.user1;
 
+      const status = presence[String(other.id)] || {}; // ➕
+
       return {
         conversationId: conversation.id.toString(),
-        with: serializeUserSummary(other),
-
+        with: {
+          // 🔁 was: with: serializeUserSummary(other),
+          ...serializeUserSummary(other),
+          isOnline: Boolean(status.isOnline),
+          lastSeen: status.lastSeen ?? null,
+        },
         lastMessage: lastMessage
           ? {
               messageId: lastMessage.id.toString(),
@@ -469,14 +423,10 @@ async function listConversations(userId) {
           : null,
 
         unreadCount,
-        lastActivityAt:
-          lastMessage?.sentAt || conversation.createdAt,
+        lastActivityAt: lastMessage?.sentAt || conversation.createdAt,
       };
     })
-    .sort(
-      (a, b) =>
-        new Date(b.lastActivityAt) - new Date(a.lastActivityAt)
-    );
+    .sort((a, b) => new Date(b.lastActivityAt) - new Date(a.lastActivityAt));
 }
 
 module.exports = {

@@ -9,6 +9,16 @@ function createError(message, statusCode = HTTP_STATUS.BAD_REQUEST) {
   return new ApiError(statusCode, message);
 }
 
+// A block changes whose statuses are visible: tell both clients to refresh.
+// Lazy require avoids a circular dependency; failures never affect blocking.
+function notifyStatusAvailability(userA, userB) {
+  try {
+    require("../status/status.service").notifyAvailabilityChanged(userA, userB);
+  } catch (err) {
+    // best-effort realtime only
+  }
+}
+
 async function blockUser(blockerId, targetUserId) {
   const actorId = BigInt(blockerId);
   const targetId = BigInt(targetUserId);
@@ -43,6 +53,8 @@ async function blockUser(blockerId, targetUserId) {
       targetId
     );
 
+  notifyStatusAvailability(actorId, targetId);
+
   return {
     blocked: true,
     blockedUserId: block.blockedUserId.toString(),
@@ -55,6 +67,8 @@ async function unblockUser(blockerId, targetUserId) {
     blockerId,
     targetUserId
   );
+
+  if (result.count > 0) notifyStatusAvailability(blockerId, targetUserId);
 
   return {
     unblocked: result.count > 0,

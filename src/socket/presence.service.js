@@ -200,6 +200,13 @@ function broadcast(type, id, status) {
   io.to("admins").emit("presence:update", payload);
   io.to(room).emit("presence:update", payload);
   io.to(room).emit(eventName, payload);
+  try {
+    require("./chatPresence")
+      .notifyPresenceChange(io, type, id, status)
+      .catch((err) => console.error("chat presence notify failed:", err.message));
+  } catch (err) {
+    console.error("chat presence notify failed:", err.message);
+  }
 }
 
 async function isOnline(type, id) {
