@@ -8,6 +8,7 @@ const app=require("./app");
 const {connectDB, disconnectDB}= require("./config/database")
 const { pingRedis } = require("./config/redis");
 const { initSocket } = require("./socket/io");
+const { startStatusCleanup } = require("./modules/status/status.cleanup");
 
 const port=process.env.PORT || 5000;
 const server=http.createServer(app);
@@ -23,6 +24,7 @@ async function startServer() {
  
   server.listen(port, () => {
     console.log(`Server is running on port ${port}`);
+    startStatusCleanup(); // purge expired 24h statuses
   });
 }
 

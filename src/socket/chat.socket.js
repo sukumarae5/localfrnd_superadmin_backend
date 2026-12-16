@@ -5,6 +5,7 @@ const {
   NOTIFICATION_TYPES,
 } = require("../modules/notifications/notification.constants");
 const chatOptionsRepository = require("../modules/chatOptions/chatoptions.repository");
+const chatPresence = require("./chatPresence");
 
 
 const activeChats = new Map();
@@ -226,6 +227,28 @@ function registerChatHandlers(io) {
 
     if (!myId) return;
 
+        socket.on("chat_presence_watch", async ({ userIds } = {}, ack) => {
+      try {
+        const requested = (Array.isArray(userIds) ? userIds : []).slice(0, 200);
+        const friends = await chatPresence.friendIdsAmong(myId, requested);
+
+        friends.forEach((id) => socket.join(chatPresence.roomFor(id)));
+
+        ack?.({
+          success: true,
+          statuses: await chatPresence.statusesFor(friends),
+        });
+      } catch (err) {
+        ack?.({ error: err.message });
+      }
+    });
+
+    socket.on("chat_presence_unwatch", ({ userIds } = {}) => {
+      (Array.isArray(userIds) ? userIds : []).forEach((id) =>
+        socket.leave(chatPresence.roomFor(id))
+      );
+    });
+    
     // Everything sent to this user while they had no socket is delivered now.
     // Runs on every (re)connect, so offline messages get their double grey tick.
     chatService
