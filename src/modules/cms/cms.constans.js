@@ -1,7 +1,7 @@
 // src/modules/cms/cms.constans.js
 // (keeping the existing misspelled filename so current imports don't break)
 
-const CMS_PAGE_KEYS = ["about_us", "privacy_policy", "terms_conditions", "contact_us"];
+const CMS_PAGE_KEYS = ["about_us", "privacy_policy", "terms_conditions", "contact_us", "community_guidelines"];
 const CMS_PAGE_STATUSES = ["draft", "published", "archived"];
 const DEFAULT_LANGUAGE = "en";
 
