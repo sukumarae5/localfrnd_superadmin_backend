@@ -9,6 +9,127 @@ const { HTTP_STATUS } = require("../../../constants");
 
 const activeTimers = new Map();
 
+/*
+|--------------------------------------------------------------------------
+| Call lifecycle safety nets
+|--------------------------------------------------------------------------
+| Regular calls time out unanswered rings and clean up when a participant's
+| socket drops. Friend calls had neither: a ring nobody answered, an app that
+| was reloaded/killed mid-call, or a server restart (which wipes the in-memory
+| timers) left the row "ringing"/"accepted" FOREVER, and the busy check then
+| rejected every new call for both people and for the RJ profile with
+| "One of the participants is already in another call."
+*/
+const FRIEND_RING_TIMEOUT_MS =
+  Number(process.env.FRIEND_CALL_RING_TIMEOUT_MS) || 40 * 1000;
+// A ringing row older than this cannot be a real ring any more
+const FRIEND_STALE_RING_MS = FRIEND_RING_TIMEOUT_MS + 20 * 1000;
+// An accepted call whose signaling room is not occupied by both people after
+// this long is dead (both join within seconds of accepting)
+const FRIEND_ACCEPT_GRACE_MS =
+  Number(process.env.FRIEND_CALL_ACCEPT_GRACE_MS) || 45 * 1000;
+const FRIEND_MAX_CALL_MS = 6 * 60 * 60 * 1000;
+
+const ringTimers = new Map();
+
+const friendRoomName = (sessionPublicId) => `friend-call:${sessionPublicId}`;
+
+// Sockets currently in the call's signaling room (0 if io is unavailable)
+function liveParticipantsInRoom(sessionPublicId) {
+  const io = getIO();
+  return io?.sockets?.adapter?.rooms?.get(friendRoomName(sessionPublicId))?.size || 0;
+}
+
+function clearRingTimeout(sessionPublicId) {
+  const timer = ringTimers.get(sessionPublicId);
+  if (timer) {
+    clearTimeout(timer);
+    ringTimers.delete(sessionPublicId);
+  }
+}
+
+// Unanswered ring -> "missed", and dismiss the ringing screens on both phones
+async function expireRingingCall(sessionPublicId, reason = "ring_timeout") {
+  clearRingTimeout(sessionPublicId);
+
+  const session = await repository.finishRingingFriendCall({
+    sessionPublicId,
+    status: "missed",
+    endReason: reason,
+  });
+
+  if (session) {
+    emitCallParticipants(session, "friend-call:cancelled", {
+      ...getSessionPayload(session),
+      reason,
+    });
+  }
+
+  return session;
+}
+
+function scheduleRingTimeout(sessionPublicId) {
+  clearRingTimeout(sessionPublicId);
+
+  const timer = setTimeout(() => {
+    expireRingingCall(sessionPublicId).catch((error) =>
+      console.error("[FRIEND CALL] ring timeout failed:", error.message)
+    );
+  }, FRIEND_RING_TIMEOUT_MS);
+
+  if (typeof timer.unref === "function") timer.unref();
+  ringTimers.set(sessionPublicId, timer);
+}
+
+/**
+ * Close friend calls that can no longer be real, for the people (and RJ
+ * profile) about to start a new one. Runs before every new call, so a call
+ * orphaned by a crash/reload/restart heals itself on the next attempt.
+ */
+async function reapStaleCalls({ userIds, rjId }) {
+  const sessions = await repository.listActiveFriendCallsForParticipants({
+    userIds,
+    rjId,
+  });
+
+  const now = Date.now();
+
+  for (const s of sessions) {
+    try {
+      if (s.status === "ringing") {
+        if (now - s.createdAt.getTime() >= FRIEND_STALE_RING_MS) {
+          console.warn("[FRIEND CALL] closing stale ringing call", s.publicId);
+          await expireRingingCall(s.publicId, "stale_ringing");
+        }
+        continue;
+      }
+
+      if (s.status === "accepted") {
+        const since = (s.acceptedAt || s.startedAt || s.createdAt).getTime();
+        const age = now - since;
+        const bothPresent = liveParticipantsInRoom(s.publicId) >= 2;
+
+        if (age >= FRIEND_MAX_CALL_MS || (!bothPresent && age >= FRIEND_ACCEPT_GRACE_MS)) {
+          console.warn("[FRIEND CALL] closing stale accepted call", s.publicId);
+
+          // never record more time than was actually paid for
+          const paidMinutes = s.coinRatePerMinute
+            ? Math.ceil(Number(s.coinsSpent || 0) / s.coinRatePerMinute)
+            : 0;
+
+          await endFriendCall({
+            sessionPublicId: s.publicId,
+            endReason: "stale_cleanup",
+            maxDurationSecs: paidMinutes * 60,
+          });
+        }
+      }
+    } catch (error) {
+      console.error("[FRIEND CALL] stale cleanup failed:", s.publicId, error.message);
+    }
+  }
+}
+
 const CALL_RATES = {
   audio: {
     coins: 10,
@@ -178,14 +299,39 @@ async function initiateFriendCall({ callerId, receiverId, callType }) {
 
   const rates = CALL_RATES[callType];
 
-  const session = await repository.createFriendCallSession({
-    callerId,
-    receiverId,
-    rjId: rj.id,
-    callType,
-    coinRatePerMinute: rates.coins,
-    rjEarnRatePerMinute: rates.rings,
-  });
+  // Heal calls orphaned by a crash/reload/restart before checking "busy"
+  await reapStaleCalls({ userIds: [callerId, receiverId], rjId: rj.id });
+
+  let session;
+
+  try {
+    session = await repository.createFriendCallSession({
+      callerId,
+      receiverId,
+      rjId: rj.id,
+      callType,
+      coinRatePerMinute: rates.coins,
+      rjEarnRatePerMinute: rates.rings,
+    });
+  } catch (error) {
+    if (error?.code === "FRIEND_CALL_BUSY") {
+      // Log exactly which row blocks the call (visible in the server logs)
+      console.warn("[FRIEND CALL] busy:", JSON.stringify(error.blockers));
+
+      const iAmBusy = error.blockers.some((b) => b.who === "caller");
+
+      throw createError(
+        iAmBusy
+          ? "You are already in another call."
+          : "This person is currently in another call.",
+        HTTP_STATUS.CONFLICT || 409
+      );
+    }
+
+    throw error;
+  }
+
+  scheduleRingTimeout(session.publicId);
 
   const payload = getSessionPayload(session);
 
@@ -250,6 +396,7 @@ async function acceptFriendCall({
     );
   }
 
+  clearRingTimeout(sessionPublicId);
   startBilling(session);
 
   const payload = getSessionPayload(session);
@@ -453,6 +600,8 @@ async function rejectFriendCall({
     throw createError("This call is no longer ringing.");
   }
 
+  clearRingTimeout(sessionPublicId);
+
   emitCallParticipants(session, "friend-call:rejected", {
     ...getSessionPayload(session),
     reason: "rejected",
@@ -496,6 +645,8 @@ async function cancelFriendCall({
     throw createError("This call is no longer ringing.");
   }
 
+  clearRingTimeout(sessionPublicId);
+
   emitCallParticipants(session, "friend-call:cancelled", {
     ...getSessionPayload(session),
     reason: "caller_cancelled",
@@ -514,6 +665,7 @@ async function endFriendCall({
   sessionPublicId,
   endReason = "ended",
   actorId,
+  maxDurationSecs,
 }) {
   const existing = await repository.findFriendCallByPublicId(
     sessionPublicId
@@ -535,6 +687,7 @@ async function endFriendCall({
   }
 
   if (existing.status === "ringing") {
+    clearRingTimeout(sessionPublicId);
     stopBilling(sessionPublicId);
 
     const cancelled = await repository.finishRingingFriendCall({
@@ -558,6 +711,7 @@ async function endFriendCall({
   const session = await repository.endFriendCallSession({
     sessionPublicId,
     endReason,
+    maxDurationSecs,
   });
 
   if (session) {
@@ -741,6 +895,7 @@ module.exports = {
   rejectFriendCall,
   cancelFriendCall,
   endFriendCall,
+  reapStaleCalls,
   endActiveCallsBetweenUsers,
 
     getFriendCallHistory,

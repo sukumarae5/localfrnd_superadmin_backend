@@ -49,6 +49,11 @@ function requireParticipant(socket) {
 
 const friendRoom = (sessionId) => `friend-call:${sessionId}`;
 
+// A participant whose socket drops mid-call gets this long to come back (the
+// app re-joins the room automatically on reconnect) before the call is ended.
+const DISCONNECT_GRACE_MS =
+  Number(process.env.FRIEND_CALL_DISCONNECT_GRACE_MS) || 30 * 1000;
+
 /**
  * Signaling guard: caller or receiver of an ACCEPTED friend call only.
  * Kept separate from regular call signaling (call.socket.js) so regular
@@ -264,6 +269,10 @@ function registerFriendCallHandlers(io) {
 
         await socket.join(room);
 
+        // remember which calls this socket is part of (for disconnect cleanup)
+        if (!socket.friendCallSessions) socket.friendCallSessions = new Set();
+        socket.friendCallSessions.add(sessionId);
+
         const size = io.sockets.adapter.rooms.get(room)?.size || 0;
         // "ready" makes the caller create a WebRTC offer, so it must be sent
         // ONCE per new participant. Repeating it made the caller send several
@@ -297,7 +306,46 @@ function registerFriendCallHandlers(io) {
     relay("friend-call:ice-candidate", "candidate");
 
     socket.on("disconnect", () => {
-      // Do not end calls on temporary socket disconnection.
+      // Do NOT end the call at once: mobile sockets drop and reconnect all the
+      // time, and the app re-joins the room when it comes back. But if the
+      // person never returns (app killed/reloaded, phone off), the call would
+      // stay "accepted" forever and block every new call for both people.
+      const userId = socket.identity?.userId;
+      const sessions = [...(socket.friendCallSessions || [])];
+
+      sessions.forEach((sessionId) => {
+        const timer = setTimeout(async () => {
+          try {
+            const roomIds = io.sockets.adapter.rooms.get(friendRoom(sessionId));
+            const backAgain =
+              roomIds &&
+              [...roomIds].some(
+                (id) =>
+                  String(io.sockets.sockets.get(id)?.identity?.userId) ===
+                  String(userId)
+              );
+
+            if (backAgain) return;
+
+            const session = await friendCallRepository.findFriendCallByPublicId(sessionId);
+            if (!session || session.status !== "accepted") return;
+
+            console.warn(
+              "[FRIEND CALL] participant never came back, ending call",
+              sessionId
+            );
+
+            await friendCallService.endFriendCall({
+              sessionPublicId: sessionId,
+              endReason: "participant_disconnected",
+            });
+          } catch (error) {
+            console.error("[FRIEND CALL DISCONNECT CLEANUP]", error.message);
+          }
+        }, DISCONNECT_GRACE_MS);
+
+        if (typeof timer.unref === "function") timer.unref();
+      });
     });
   });
 }

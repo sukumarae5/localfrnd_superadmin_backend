@@ -4,6 +4,22 @@ const { prisma } = require("../../../config/database");
 const ACTIVE_FRIEND_STATUSES = ["ringing", "accepted"];
 const ACTIVE_NORMAL_CALL_STATUSES = ["ringing", "ongoing"];
 
+// A normal (random/direct) call row whose timers were lost (server restart,
+// crashed app) stays "ringing"/"ongoing" forever. For the "is this person busy?"
+// check only, ignore rows that cannot be a real live call any more: ringing
+// lasts 30s (DIRECT_CALL_RING_TIMEOUT_MS), and nobody is on a call for hours.
+const NORMAL_RINGING_MAX_MS = 2 * 60 * 1000;
+const NORMAL_ONGOING_MAX_MS = 3 * 60 * 60 * 1000;
+
+function liveNormalCallWhere(now = Date.now()) {
+  return {
+    OR: [
+      { status: "ringing", startedAt: { gte: new Date(now - NORMAL_RINGING_MAX_MS) } },
+      { status: "ongoing", startedAt: { gte: new Date(now - NORMAL_ONGOING_MAX_MS) } },
+    ],
+  };
+}
+
 const toBigInt = (value) => BigInt(value);
 
 function isDuplicateBillingError(error) {
@@ -53,7 +69,7 @@ async function findActiveNormalCallForUser(userId, tx = prisma) {
   return tx.rJCallSession.findFirst({
     where: {
       userId: toBigInt(userId),
-      status: { in: ACTIVE_NORMAL_CALL_STATUSES },
+      ...liveNormalCallWhere(),
     },
     orderBy: { createdAt: "desc" },
   });
@@ -79,7 +95,7 @@ async function findActiveNormalCallForRJ(rjId, tx = prisma) {
   return tx.rJCallSession.findFirst({
     where: {
       rjId: toBigInt(rjId),
-      status: { in: ACTIVE_NORMAL_CALL_STATUSES },
+      ...liveNormalCallWhere(),
     },
     orderBy: { createdAt: "desc" },
   });
@@ -219,7 +235,29 @@ async function createFriendCallSession({
       rjFriendCall ||
       rjNormalCall
     ) {
-      throw new Error("One of the participants is already in another call.");
+      // Say WHO is busy and with WHAT, so the app can show a useful message and
+      // the server log shows exactly which row is blocking (instead of a bare 500).
+      const blockers = [
+        ["caller", "friend", callerFriendCall],
+        ["caller", "normal", callerNormalCall],
+        ["receiver", "friend", receiverFriendCall],
+        ["receiver", "normal", receiverNormalCall],
+        ["rj", "friend", rjFriendCall],
+        ["rj", "normal", rjNormalCall],
+      ]
+        .filter(([, , row]) => row)
+        .map(([who, kind, row]) => ({
+          who,
+          kind,
+          id: String(row.publicId || row.id),
+          status: row.status,
+          since: (row.acceptedAt || row.startedAt || row.createdAt)?.toISOString?.(),
+        }));
+
+      const err = new Error("One of the participants is already in another call.");
+      err.code = "FRIEND_CALL_BUSY";
+      err.blockers = blockers;
+      throw err;
     }
 
     if (!maleWallet) {
@@ -505,6 +543,7 @@ const earningAmount = new Prisma.Decimal(ringCredit.toString())
 async function endFriendCallSession({
   sessionPublicId,
   endReason,
+  maxDurationSecs,
 }) {
   const now = new Date();
 
@@ -526,7 +565,7 @@ async function endFriendCallSession({
       return session;
     }
 
-    const durationSecs =
+    let durationSecs =
       session.startedAt && session.status === "accepted"
         ? Math.max(
             0,
@@ -535,6 +574,12 @@ async function endFriendCallSession({
             )
           )
         : 0;
+
+    // Stale-call cleanup passes a cap so a call nobody was in for hours is not
+    // recorded as hours long. (Coins are charged by billing ticks, not by this.)
+    if (Number.isFinite(maxDurationSecs)) {
+      durationSecs = Math.min(durationSecs, Math.max(0, maxDurationSecs));
+    }
 
     const result = await tx.friendCallSession.updateMany({
       where: {
@@ -606,6 +651,23 @@ async function finishRingingFriendCall({
 /**
  * List active friend calls for a user.
  */
+// Active friend calls that involve any of these users or this RJ profile.
+async function listActiveFriendCallsForParticipants({ userIds = [], rjId = null }) {
+  const ids = userIds.map((id) => toBigInt(id));
+
+  return prisma.friendCallSession.findMany({
+    where: {
+      status: { in: ACTIVE_FRIEND_STATUSES },
+      OR: [
+        { callerId: { in: ids } },
+        { receiverId: { in: ids } },
+        ...(rjId ? [{ rjId: toBigInt(rjId) }] : []),
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
 async function listActiveFriendCallsForUser(userId) {
   return prisma.friendCallSession.findMany({
     where: {
@@ -676,5 +738,6 @@ module.exports = {
   endFriendCallSession,
   finishRingingFriendCall,
   listActiveFriendCallsForUser,
+  listActiveFriendCallsForParticipants,
     listFriendCallHistory,
 };

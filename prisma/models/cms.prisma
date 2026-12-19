@@ -25,6 +25,7 @@ enum CmsPageKey {
   privacy_policy
   terms_conditions
   contact_us
+  community_guidelines
 
   @@map("cms_page_key")
 }
