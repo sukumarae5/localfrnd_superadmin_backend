@@ -73,6 +73,7 @@ model Admin {
   createdAvatars        Avatar[]                       @relation("AvatarCreatedBy")
   updatedAvatars        Avatar[]                       @relation("AvatarUpdatedBy")
   appealReviewedPayouts RJPayout[]                     @relation("RJPayoutAppealReviewedBy")
+  completedPayouts      RJPayout[]                     @relation("RJPayoutCompletedBy")
   verifiedBankAccounts  RJBankAccount[]
   bankAccountLogs       RJBankAccountVerificationLog[]
 

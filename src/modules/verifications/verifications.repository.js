@@ -120,6 +120,9 @@ function createRequest(data) {
   return prisma.kycVerification.create({
     data,
     include: { user: { select: { fullName: true, displayCode: true } } },
+  }).then((kyc) => {
+    require("../adminAlerts/adminAlerts.service").notifyAdmins("kyc_submitted", `${kyc.user?.fullName || kyc.user?.displayCode || "A user"} submitted KYC ${kyc.requestCode || ""}`.trim(), { requestCode: kyc.requestCode || null });
+    return kyc;
   });
 }
 

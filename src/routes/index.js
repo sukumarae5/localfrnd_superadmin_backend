@@ -27,6 +27,7 @@ const rjStatusRoutes = require("../modules/rj/status/status.routes");
 const rjEarningsRoutes = require("../modules/rj/earnings/earnings.routes");
 const rjReviewRoutes = require("../modules/rj/reviews/review.routes");
 const rjPerformanceRoutes = require("../modules/rj/performance/performance.routes");
+const ratingRoutes = require("../modules/rating/rating.routes");
 const adminRoutes = require("../modules/admin/admin.routes");
 const interestCategoryRoutes = require("../modules/interestCategory/interestCategory.routes");
 const userInterestRoutes = require("../modules/userInterest/userInterest.routes");
@@ -77,6 +78,9 @@ const {
 } = require("../modules/blocks/block.routes");
 
 const rewardsRoutes = require("../modules/rewards/rewards.routes");
+const callMonitorRoutes = require("../modules/callMonitor/callMonitor.routes");
+const adminDashboardRoutes = require("../modules/adminDashboard/adminDashboard.routes");
+const adminAlertsRoutes = require("../modules/adminAlerts/adminAlerts.routes");
 
 
 const router = express.Router();
@@ -129,6 +133,7 @@ router.use("/rj-status", rjStatusRoutes);
 router.use("/rj-earnings", rjEarningsRoutes);
 router.use("/rj-review", rjReviewRoutes);
 router.use("/rj-performance", rjPerformanceRoutes);
+router.use("/rating", ratingRoutes);
 router.use("/withdrawals", withdrawalRoutes);
 router.use("/avatars", avatarRoutes);
 router.use("/user", userAvatarRoutes);
@@ -148,6 +153,9 @@ router.use("/webhooks", paymentWebhookRoutes);
 router.use("/presence", presenceRoutes);
 router.use("/user/calls", userCallsRouter);
 router.use("/admin/calls", adminCallsRouter);
+router.use("/admin/call-monitor", callMonitorRoutes);
+router.use("/admin/dashboard", adminDashboardRoutes);
+router.use("/admin/alerts", adminAlertsRoutes);
 router.use("/user/friends", userFriendsRouter);
 router.use("/user/notifications", userNotificationsRouter);
 router.use("/user/chat", userChatRouter);

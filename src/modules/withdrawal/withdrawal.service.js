@@ -2,6 +2,59 @@ const ApiError = require("../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../constants");
 const repo = require("./withdrawal.repository");
 
+// Plain-language status for the mobile app / admin badges.
+const STATUS_LABEL = {
+  pending: "Under review",
+  approved: "Approved - payment in progress",
+  processing: "Approved - payment in progress",
+  success: "Paid",
+  failed: "Payment failed - amount returned to wallet",
+  rejected: "Rejected",
+};
+
+// Step-by-step history of one withdrawal (same for admin screen and RJ app).
+function buildTimeline(p) {
+  const t = [{ key: "requested", label: "Request submitted", at: p.createdAt }];
+  if (p.approvedAt) t.push({ key: "approved", label: "Approved by admin", at: p.approvedAt });
+  if (p.status === "success") {
+    t.push({ key: "paid", label: "Payment sent", at: p.processedAt, reference: p.paymentReference || null });
+  }
+  if (p.status === "failed") {
+    t.push({ key: "failed", label: "Payment failed - amount returned to wallet", at: p.failedAt, reason: p.failureReason || null });
+  }
+  if (p.rejectedAt) t.push({ key: "rejected", label: "Rejected", at: p.rejectedAt, reason: p.rejectionReason || null });
+  return t;
+}
+
+// Live update to the RJ's phone ("withdrawal:updated"). Best-effort: never
+// throws, so it can't break the admin action that triggered it.
+function pushToRJ(payout, extra = {}) {
+  try {
+    const io = require("../../socket/io").getIO();
+    io.to(`rj:${payout.rjId}`).emit("withdrawal:updated", {
+      id: payout.id.toString(),
+      displayCode: payout.displayCode,
+      status: payout.status,
+      statusLabel: STATUS_LABEL[payout.status] || payout.status,
+      amount: payout.amount,
+      paymentReference: payout.status === "success" ? payout.paymentReference || null : null,
+      failureReason: payout.status === "failed" ? payout.failureReason || null : null,
+      rejectionReason: payout.status === "rejected" ? payout.rejectionReason || null : null,
+      updatedAt: new Date().toISOString(),
+      ...extra,
+    });
+  } catch (_) { /* socket not ready - the RJ will still see it on next fetch */ }
+}
+
+// Admin routes receive the numeric id (as returned by the list). Also accept the
+// publicId / displayCode so a typo in the client can't turn into a 500.
+async function resolveId(idOrCode) {
+  if (/^\d+$/.test(String(idOrCode))) return idOrCode;
+  const p = await repo.findByPublicOrDisplayId(String(idOrCode));
+  if (!p) throw new ApiError(HTTP_STATUS.NOT_FOUND, "Withdrawal request not found");
+  return p.id.toString();
+}
+
 function serializeListItem(p) {
   return {
     id: p.id.toString(),
@@ -12,6 +65,12 @@ function serializeListItem(p) {
     method: p.method,
     vpa: p.vpa,
     isHighPriority: p.isHighPriority,
+    statusLabel: STATUS_LABEL[p.status] || p.status,
+    paymentReference: p.paymentReference || null,
+    failureReason: p.failureReason || null,
+    approvedAt: p.approvedAt,
+    paidAt: p.status === "success" ? p.processedAt : null,
+    failedAt: p.failedAt,
     createdAt: p.createdAt,
     rj: {
       id: p.rj.id.toString(),
@@ -44,10 +103,18 @@ function serializeDetail(p) {
     rejectionReason: p.rejectionReason,
     appealStatus: p.appealStatus,
     appealMessage: p.appealMessage,
+    statusLabel: STATUS_LABEL[p.status] || p.status,
+    paymentReference: p.paymentReference || null,
+    failureReason: p.failureReason || null,
+    refundedToWallet: p.status === "failed",
     createdAt: p.createdAt,
     approvedAt: p.approvedAt,
     rejectedAt: p.rejectedAt,
+    paidAt: p.status === "success" ? p.processedAt : null,
+    failedAt: p.failedAt,
     processedBy: p.processedBy?.fullName || null,
+    completedBy: p.completedBy?.fullName || null,
+    timeline: buildTimeline(p),
     rj: {
       id: p.rj.id.toString(),
       displayCode: p.rj.displayCode,
@@ -67,6 +134,8 @@ function mapKnownErrors(err) {
   const map = {
     WITHDRAWAL_NOT_FOUND: [HTTP_STATUS.NOT_FOUND, "Withdrawal request not found"],
     INVALID_STATUS_TRANSITION: [HTTP_STATUS.BAD_REQUEST, "This request has already been processed"],
+    NOT_AWAITING_PAYMENT: [HTTP_STATUS.BAD_REQUEST, "Only an approved withdrawal that is awaiting payment can be marked paid or failed"],
+    DUPLICATE_PAYMENT_REFERENCE: [HTTP_STATUS.CONFLICT, "This payment reference is already used on another withdrawal"],
     INSUFFICIENT_RJ_BALANCE: [HTTP_STATUS.BAD_REQUEST, "Wallet balance is insufficient for this payout"],
     NO_PENDING_APPEAL: [HTTP_STATUS.BAD_REQUEST, "There is no pending appeal on this request"],
     RJ_WALLET_NOT_FOUND: [HTTP_STATUS.NOT_FOUND, "RJ wallet not found"],
@@ -96,7 +165,7 @@ async function listWithdrawals(query) {
       kycStatus: query.kycStatus,
       paymentMethod: query.paymentMethod,
     }),
-    status === "approved"
+    ["approved", "processing", "success", "failed"].includes(status)
       ? repo.getApprovedStats()
       : status === "rejected"
       ? repo.getRejectedStats()
@@ -119,6 +188,7 @@ async function getDetail(idOrCode) {
 async function approve(id, adminId) {
   try {
     const payout = await repo.approve(id, adminId);
+    pushToRJ(payout);
     return serializeDetail(payout);
   } catch (err) {
     mapKnownErrors(err);
@@ -128,6 +198,7 @@ async function approve(id, adminId) {
 async function reject(id, body, adminId) {
   try {
     const payout = await repo.reject(id, body, adminId);
+    pushToRJ(payout);
     return serializeDetail(payout);
   } catch (err) {
     mapKnownErrors(err);
@@ -145,6 +216,7 @@ async function bulkReject(ids, body, adminId) {
 async function dismissAppeal(id, adminId) {
   try {
     const payout = await repo.dismissAppeal(id, adminId);
+    pushToRJ(payout);
     return serializeDetail(payout);
   } catch (err) {
     mapKnownErrors(err);
@@ -154,6 +226,7 @@ async function dismissAppeal(id, adminId) {
 async function approveOverrule(id, adminId) {
   try {
     const payout = await repo.approveOverrule(id, adminId);
+    pushToRJ(payout);
     return serializeDetail(payout);
   } catch (err) {
     mapKnownErrors(err);
@@ -163,6 +236,8 @@ async function approveOverrule(id, adminId) {
 async function createWithdrawalRequest(rjId, body) {
   try {
     const payout = await repo.createWithdrawalRequest(rjId, body);
+    // after the DB transaction has committed
+    require("../adminAlerts/adminAlerts.service").notifyAdmins("withdrawal_request", `New withdrawal request ${payout.displayCode || ""}`.trim(), { displayCode: payout.displayCode || null });
     return serializeDetail(payout);
   } catch (err) {
     mapKnownErrors(err);
@@ -182,8 +257,15 @@ async function listMyWithdrawals(rjId, query) {
       status: p.status,
       amount: p.amount,
       method: p.method,
+      statusLabel: STATUS_LABEL[p.status] || p.status,
       rejectionReason: p.rejectionReason,
       appealStatus: p.appealStatus,
+      paymentReference: p.status === "success" ? p.paymentReference || null : null,
+      failureReason: p.status === "failed" ? p.failureReason || null : null,
+      refundedToWallet: p.status === "failed",
+      approvedAt: p.approvedAt,
+      paidAt: p.status === "success" ? p.processedAt : null,
+      failedAt: p.failedAt,
       createdAt: p.createdAt,
     })),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
@@ -199,13 +281,38 @@ async function getMyWithdrawalDetail(rjId, idOrCode) {
 async function raiseAppeal(rjId, idOrCode, appealMessage) {
   try {
     const payout = await repo.raiseAppeal(rjId, idOrCode, appealMessage);
+    require("../adminAlerts/adminAlerts.service").notifyAdmins("withdrawal_appeal", `Appeal raised on withdrawal ${payout.displayCode || ""}`.trim(), { displayCode: payout.displayCode || null });
     return serializeDetail(payout);
   } catch (err) {
     mapKnownErrors(err);
   }
 }
 
+// Admin confirms the money really reached the RJ (UPI / bank).
+async function markPaid(id, body, adminId) {
+  try {
+    const payout = await repo.markPaid(await resolveId(id), body, adminId);
+    pushToRJ(payout);
+    return serializeDetail(payout);
+  } catch (err) {
+    mapKnownErrors(err);
+  }
+}
+
+// The transfer failed: the amount goes back to the RJ's wallet (done atomically in the repo).
+async function markFailed(id, body, adminId) {
+  try {
+    const { payout, walletBalanceAfter } = await repo.markFailed(await resolveId(id), body, adminId);
+    pushToRJ(payout, { refundedToWallet: true, walletBalance: walletBalanceAfter });
+    return { ...serializeDetail(payout), walletBalanceAfter };
+  } catch (err) {
+    mapKnownErrors(err);
+  }
+}
+
 module.exports = {
+  markPaid,
+  markFailed,
   listWithdrawals,
   getDetail,
   approve,

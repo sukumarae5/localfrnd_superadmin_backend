@@ -65,7 +65,19 @@ const appealSchema = Joi.object({
   appealMessage: Joi.string().trim().min(10).max(1000).required(),
 });
 
+// Admin confirms the real bank / UPI transfer. The reference (UTR / transaction id)
+// is required so every payout can be traced in the bank statement.
+const markPaidSchema = Joi.object({
+  paymentReference: Joi.string().trim().min(4).max(100).required(),
+});
+
+const markFailedSchema = Joi.object({
+  failureReason: Joi.string().trim().min(5).max(500).required(),
+});
+
 module.exports = {
+  markPaidSchema,
+  markFailedSchema,
   listWithdrawalsQuerySchema,
   rejectSchema,
   bulkIdsSchema,

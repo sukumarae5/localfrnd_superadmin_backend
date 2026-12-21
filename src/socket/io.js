@@ -26,6 +26,8 @@ const { registerChatHandlers } = require("./chat.socket");
 const {
   registerFriendCallHandlers,
 } = require("./friendCall.socket");
+const { registerAdminCallMonitor } = require("./adminCallMonitor.socket");
+const { registerAdminAlerts } = require("./adminAlerts.socket");
 
 
 let ioInstance = null;
@@ -56,6 +58,8 @@ function initSocket(httpServer) {
   registerCallHandlers(io);
   registerChatHandlers(io);
   registerFriendCallHandlers(io);
+  registerAdminCallMonitor(io);
+  registerAdminAlerts(io);
   
   ioInstance = io;
   return io;

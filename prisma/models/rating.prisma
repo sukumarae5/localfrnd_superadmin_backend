@@ -1,0 +1,31 @@
+// ----------------------------------------------------------------------------
+// CALL RATINGS (post-call star rating, both directions, all call types)
+// ----------------------------------------------------------------------------
+// One row per (call, rater). The male caller rating the RJ is ALSO written to
+// RJReview (see rating.service.js) so the admin "RJ Reviews" panel and the RJ's
+// avgRating keep working; this table additionally holds the other direction
+// (RJ rating the user) and friend calls, which RJReview cannot represent.
+
+enum CallRatingSessionType {
+  normal // rj_call_sessions  (random / direct / local calls)
+  friend // friend_call_sessions
+
+  @@map("call_rating_session_type")
+}
+
+model CallRating {
+  id          BigInt                @id @default(autoincrement())
+  sessionType CallRatingSessionType @map("session_type")
+  sessionId   BigInt                @map("session_id") // rj_call_sessions.id OR friend_call_sessions.id
+  raterId     BigInt                @map("rater_id")
+  rateeId     BigInt                @map("ratee_id")
+  rating      Int                   @db.SmallInt
+  createdAt   DateTime              @default(now()) @map("created_at")
+
+  rater User @relation("CallRatingsGiven", fields: [raterId], references: [id], onDelete: Cascade)
+  ratee User @relation("CallRatingsReceived", fields: [rateeId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionType, sessionId, raterId], name: "call_rating_once", map: "uq_call_rating_once")
+  @@index([rateeId, createdAt])
+  @@map("call_ratings")
+}

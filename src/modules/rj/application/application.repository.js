@@ -139,7 +139,10 @@ function findPendingByUserId(userId) {
 }
 
 function createApplication(data) {
-  return prisma.rJApplication.create({ data, include: detailInclude });
+  return prisma.rJApplication.create({ data, include: detailInclude }).then((app) => {
+    require("../../adminAlerts/adminAlerts.service").notifyAdmins("rj_application", `New RJ application ${app.appCode || ""}`.trim(), { appCode: app.appCode || null });
+    return app;
+  });
 }
 
 // Used by the self-service "check my application status" endpoint —

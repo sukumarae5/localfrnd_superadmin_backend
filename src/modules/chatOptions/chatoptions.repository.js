@@ -77,7 +77,7 @@ async function removeMute(userId, conversationId) {
 // -------------------- REPORT --------------------
 
 async function createReport(data) {
-  return prisma.userReport.create({
+  const created = await prisma.userReport.create({
     data: {
       reporterId: BigInt(data.reporterId),
       reportedUserId: BigInt(data.reportedUserId),
@@ -102,6 +102,9 @@ async function createReport(data) {
       createdAt: true,
     },
   });
+
+  require("../adminAlerts/adminAlerts.service").notifyAdmins("chat_report", `New chat report: ${data.reason}`, { reportId: String(created.id) });
+  return created;
 }
 
 module.exports = {

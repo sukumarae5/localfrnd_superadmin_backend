@@ -38,6 +38,24 @@ async function reject(req, res, next) {
   }
 }
 
+async function markPaid(req, res, next) {
+  try {
+    const result = await service.markPaid(req.params.id, req.body, req.admin.adminId);
+    res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, result, "Withdrawal marked as paid"));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function markFailed(req, res, next) {
+  try {
+    const result = await service.markFailed(req.params.id, req.body, req.admin.adminId);
+    res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, result, "Withdrawal marked as failed and amount returned to the RJ wallet"));
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function bulkApprove(req, res, next) {
   try {
     const results = await service.bulkApprove(req.body.ids, req.admin.adminId);
@@ -113,6 +131,8 @@ async function raiseAppeal(req, res, next) {
 }
 
 module.exports = {
+  markPaid,
+  markFailed,
   list,
   getOne,
   approve,
