@@ -386,17 +386,26 @@ model RJPayout {
 
   approvedAt    DateTime? @map("approved_at")
   rejectedAt    DateTime? @map("rejected_at")
-  processedById BigInt?   @map("processed_by")
-  processedAt   DateTime? @map("processed_at")
+  processedById BigInt?   @map("processed_by") // admin who approved / rejected
+  processedAt   DateTime? @map("processed_at") // when the money was actually paid (status = success)
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
+  // Settlement of an approved payout: marked paid (with the bank/UPI reference)
+  // or marked failed (money is returned to the RJ's wallet).
+  paymentReference String?   @map("payment_reference") @db.VarChar(100)
+  failureReason    String?   @map("failure_reason")
+  failedAt         DateTime? @map("failed_at")
+  completedById    BigInt?   @map("completed_by") // admin who marked it paid / failed
+
   rj               RJ     @relation(fields: [rjId], references: [id], onDelete: Cascade)
   processedBy      Admin? @relation(fields: [processedById], references: [id])
+  completedBy      Admin? @relation("RJPayoutCompletedBy", fields: [completedById], references: [id])
   appealReviewedBy Admin? @relation("RJPayoutAppealReviewedBy", fields: [appealReviewedById], references: [id])
 
   @@index([rjId, status])
   @@index([status, createdAt])
+  @@index([paymentReference])
   @@map("rj_payouts")
 }
 

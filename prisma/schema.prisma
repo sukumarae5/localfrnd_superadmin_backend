@@ -311,6 +311,7 @@ enum RJWalletTxnType {
   commission
   withdrawal
   ring_conversion
+  withdrawal_refund // payout failed after approval -> money returned to the RJ's wallet
 
   @@map("rj_wallet_txn_type")
 }

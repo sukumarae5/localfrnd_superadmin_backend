@@ -57,6 +57,8 @@ model User {
   rjApplications           RJApplication[]
   callsAsCaller            RJCallSession[]     @relation("UserCallsAsCaller")
   rjReviewsGiven           RJReview[]          @relation("UserReviewsGiven")
+  callRatingsGiven         CallRating[]        @relation("CallRatingsGiven")
+  callRatingsReceived      CallRating[]        @relation("CallRatingsReceived")
   offerRedemptions         OfferRedemption[]
   coinTransactions         CoinTransaction[]
   payments                 Payment[]

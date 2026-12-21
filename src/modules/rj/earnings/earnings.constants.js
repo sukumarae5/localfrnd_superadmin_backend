@@ -1,6 +1,6 @@
 // src/modules/rj/earnings/earnings.constants.js
 
-const RJ_WALLET_TXN_TYPES = ["call_earning", "bonus", "referral", "commission", "withdrawal"];
+const RJ_WALLET_TXN_TYPES = ["call_earning", "bonus", "referral", "commission", "withdrawal", "withdrawal_refund"];
 const PAYMENT_METHODS = ["upi", "credit_card", "wallet", "other"];
 
 const DEFAULT_PAGE = 1;

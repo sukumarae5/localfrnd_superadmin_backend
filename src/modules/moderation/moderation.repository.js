@@ -154,6 +154,9 @@ function updateAppealDecision(appealId, data) {
 function createAppeal({ userId, statusHistoryId, message }) {
   return prisma.userAppeal.create({
     data: { userId: BigInt(userId), statusHistoryId: BigInt(statusHistoryId), message },
+  }).then((appeal) => {
+    require("../adminAlerts/adminAlerts.service").notifyAdmins("user_appeal", "A blocked/suspended user submitted an appeal", { userId: String(userId) });
+    return appeal;
   });
 }
 

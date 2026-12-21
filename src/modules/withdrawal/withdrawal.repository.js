@@ -1,10 +1,13 @@
 const { prisma } = require("../../config/database");
 
+// Approved payouts whose money has not been confirmed as sent (or failed) yet.
+const AWAITING_PAYMENT = ["approved", "processing"];
+
 function buildWithdrawalWhere({ status, search, category, amountMin, amountMax, kycStatus, paymentMethod }) {
   const where = {};
   if (status === "approved") {
     // "Approved" tab covers the whole post-approval lifecycle, same grouping as getApprovedStats()
-    where.status = { in: ["approved", "processing", "success"] };
+    where.status = { in: ["approved", "processing", "success", "failed"] };
   } else if (status) {
     where.status = status;
   }
@@ -36,6 +39,7 @@ const detailInclude = {
     },
   },
   processedBy: { select: { fullName: true } },
+  completedBy: { select: { fullName: true } },
   appealReviewedBy: { select: { fullName: true } },
 };
 
@@ -89,21 +93,24 @@ async function getApprovedStats() {
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
 
-  const [totalAgg, todaysPayoutAgg, pendingSettlement] = await prisma.$transaction([
+  const [totalAgg, todaysPayoutAgg, pendingSettlement, failedAgg] = await prisma.$transaction([
     prisma.rJPayout.aggregate({
       where: { status: { in: ["approved", "processing", "success"] } },
       _sum: { amount: true },
       _count: true,
     }),
     prisma.rJPayout.aggregate({ where: { status: "success", processedAt: { gte: startOfToday } }, _sum: { amount: true } }),
-    prisma.rJPayout.count({ where: { status: "processing" } }),
+    prisma.rJPayout.count({ where: { status: { in: AWAITING_PAYMENT } } }),
+    prisma.rJPayout.aggregate({ where: { status: "failed" }, _sum: { amount: true }, _count: true }),
   ]);
 
   return {
     totalApproved: totalAgg._count,
     totalApprovedAmount: totalAgg._sum.amount || 0,
     todaysPayouts: todaysPayoutAgg._sum.amount || 0,
-    pendingSettlement,
+    pendingSettlement, // approved, waiting for an admin to send the money and mark it paid
+    failedCount: failedAgg._count,
+    failedAmount: failedAgg._sum.amount || 0,
   };
 }
 
@@ -362,7 +369,93 @@ async function raiseAppeal(rjId, idOrCode, appealMessage) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Settlement of an APPROVED payout (approve() already took the money out of the
+// RJ's withdrawable balance and set the status to "processing").
+//   markPaid   -> admin confirms the UPI / bank transfer was sent. Wallet is NOT
+//                 touched again (it was debited at approval).
+//   markFailed -> the transfer did not go through. The money goes BACK to the
+//                 RJ's wallet in the same DB transaction (ledger row type
+//                 "withdrawal_refund"), so she can request again.
+// Both "claim" the row with a conditional update, so two admins clicking at the
+// same time can never pay twice or refund twice.
+// ---------------------------------------------------------------------------
+async function markPaid(id, { paymentReference }, adminId) {
+  return prisma.$transaction(async (tx) => {
+    const payout = await tx.rJPayout.findUnique({ where: { id: BigInt(id) } });
+    if (!payout) throw new Error("WITHDRAWAL_NOT_FOUND");
+    if (!AWAITING_PAYMENT.includes(payout.status)) throw new Error("NOT_AWAITING_PAYMENT");
+
+    // The same bank/UPI reference on two payouts is almost always a mistake.
+    const dup = await tx.rJPayout.findFirst({
+      where: { paymentReference, id: { not: payout.id } },
+      select: { id: true },
+    });
+    if (dup) throw new Error("DUPLICATE_PAYMENT_REFERENCE");
+
+    const claimed = await tx.rJPayout.updateMany({
+      where: { id: payout.id, status: { in: AWAITING_PAYMENT } },
+      data: {
+        status: "success",
+        paymentReference,
+        processedAt: new Date(),
+        completedById: adminId ? BigInt(adminId) : null,
+      },
+    });
+    if (claimed.count !== 1) throw new Error("NOT_AWAITING_PAYMENT");
+
+    return tx.rJPayout.findUnique({ where: { id: payout.id }, include: detailInclude });
+  });
+}
+
+async function markFailed(id, { failureReason }, adminId) {
+  return prisma.$transaction(async (tx) => {
+    const payout = await tx.rJPayout.findUnique({ where: { id: BigInt(id) } });
+    if (!payout) throw new Error("WITHDRAWAL_NOT_FOUND");
+    if (!AWAITING_PAYMENT.includes(payout.status)) throw new Error("NOT_AWAITING_PAYMENT");
+
+    const wallet = await tx.rJWallet.findUnique({ where: { rjId: payout.rjId } });
+    if (!wallet) throw new Error("RJ_WALLET_NOT_FOUND");
+
+    const now = new Date();
+    const claimed = await tx.rJPayout.updateMany({
+      where: { id: payout.id, status: { in: AWAITING_PAYMENT } },
+      data: {
+        status: "failed",
+        failureReason,
+        failedAt: now,
+        processedAt: now,
+        completedById: adminId ? BigInt(adminId) : null,
+      },
+    });
+    if (claimed.count !== 1) throw new Error("NOT_AWAITING_PAYMENT");
+
+    // increment (not read-modify-write) so a ring conversion happening at the
+    // same moment cannot be overwritten.
+    const updatedWallet = await tx.rJWallet.update({
+      where: { rjId: payout.rjId },
+      data: { balance: { increment: payout.amount } },
+    });
+
+    await tx.rJWalletTransaction.create({
+      data: {
+        rjId: payout.rjId,
+        type: "withdrawal_refund",
+        amount: payout.amount,
+        balanceAfter: updatedWallet.balance,
+        description: `Withdrawal ${payout.displayCode} failed - amount returned to wallet`,
+        initiatedById: adminId ? BigInt(adminId) : null,
+      },
+    });
+
+    const updated = await tx.rJPayout.findUnique({ where: { id: payout.id }, include: detailInclude });
+    return { payout: updated, walletBalanceAfter: updatedWallet.balance };
+  });
+}
+
 module.exports = {
+  markPaid,
+  markFailed,
   listWithdrawals,
   getPendingStats,
   getApprovedStats,

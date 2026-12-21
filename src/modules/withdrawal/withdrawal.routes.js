@@ -12,6 +12,8 @@ const {
   createWithdrawalSchema,
   listMyWithdrawalsQuerySchema,
   appealSchema,
+  markPaidSchema,
+  markFailedSchema,
 } = require("./withdrawal.validation");
 
 const router = express.Router();
@@ -52,6 +54,22 @@ router.patch(
   requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
   validate(rejectSchema),
   controller.reject
+);
+
+// After approval the admin sends the money (UPI / bank) and then records the result here.
+// PATCH /api/withdrawals/:id/mark-paid   { paymentReference }  -> status "success"
+router.patch(
+  "/:id/mark-paid",
+  requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
+  validate(markPaidSchema),
+  controller.markPaid
+);
+// PATCH /api/withdrawals/:id/mark-failed { failureReason }     -> status "failed", amount refunded to RJ wallet
+router.patch(
+  "/:id/mark-failed",
+  requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
+  validate(markFailedSchema),
+  controller.markFailed
 );
 
 router.post(

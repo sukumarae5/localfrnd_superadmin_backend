@@ -92,7 +92,10 @@ function findById(id) {
 }
 
 function create(data) {
-  return prisma.userFeedback.create({ data });
+  return prisma.userFeedback.create({ data }).then((fb) => {
+    require("../adminAlerts/adminAlerts.service").notifyAdmins("feedback", "A new feedback ticket was submitted");
+    return fb;
+  });
 }
 
 function update(id, data) {
