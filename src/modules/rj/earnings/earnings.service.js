@@ -3,6 +3,7 @@ const ApiError = require("../../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../../constants");
 const repo = require("./earnings.repository");
 const rjRepo = require("../profile/rj.repository");
+const appRepo = require("../application/application.repository");
 
 function serializeTxn(t) {
   return {
@@ -117,6 +118,31 @@ async function listTransactions(rjId, query) {
 async function processPayout(rjId, { amount, method }, adminId) {
   const wallet = await repo.findWallet(rjId);
   if (!wallet) throw new ApiError(HTTP_STATUS.NOT_FOUND, "Wallet not found for this RJ");
+
+  // Feature 1: Check withdrawal access - RJ needs at least 2 ruppers (coins) in wallet
+  if (Number(wallet.balance) < 2) {
+    throw new ApiError(HTTP_STATUS.BAD_REQUEST, "Withdrawal access requires at least 2 ruppers in wallet");
+  }
+
+  // Feature 2: KYC validation for withdrawals >= 100 ruppes
+  if (Number(amount) >= 100) {
+    // Get the RJ application to check KYC status
+    const application = await appRepo.findLatestByUserId(rjId);
+    if (!application) {
+      throw new ApiError(HTTP_STATUS.BAD_REQUEST, "KYC verification required - no application found. Please complete KYC first.");
+    }
+
+    // Check PAN match status
+    if (!application.panMatch) {
+      throw new ApiError(HTTP_STATUS.BAD_REQUEST, "KYC validation required: PAN number must be verified. Please provide PAN details.");
+    }
+
+    // Check Aadhaar verification status
+    if (!application.aadhaarMatch) {
+      throw new ApiError(HTTP_STATUS.BAD_REQUEST, "KYC validation required: Aadhaar must be verified. Please complete Aadhaar verification.");
+    }
+  }
+
   if (Number(wallet.balance) < amount) {
     throw new ApiError(HTTP_STATUS.BAD_REQUEST, "Payout amount exceeds available wallet balance");
   }
