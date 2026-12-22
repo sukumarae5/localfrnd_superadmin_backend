@@ -14,6 +14,28 @@ const routes = require("./routes/index")
 const app=express()
 // app.use(cors());
 app.use(cors({ origin: process.env.CLIENT_URL || "*", credentials: true }));
+
+
+app.use(cors({
+  origin: function(origin, callback) {
+    // Allow requests with no origin (like mobile apps or curl)
+    if (!origin) return callback(null, true);
+    
+    // Allow specific origins
+    const allowedOrigins = [
+      'https://local-frnd-app-dashboard.vercel.app',
+      'http://localhost:3000'
+    ];
+    
+    if (allowedOrigins.indexOf(origin) !== -1) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
+  credentials: true
+}));
+
 app.use(helmet());
 app.use(morgan(process.env.NODE_ENV === "development" ? "dev" : "combined"));
 app.use(compression());

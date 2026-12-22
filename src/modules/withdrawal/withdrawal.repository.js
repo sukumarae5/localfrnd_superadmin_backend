@@ -2,6 +2,35 @@ const { prisma } = require("../../config/database");
 
 // Approved payouts whose money has not been confirmed as sent (or failed) yet.
 const AWAITING_PAYMENT = ["approved", "processing"];
+const { PAN_KYC_REQUIRED_ABOVE } = require("./withdrawal.rules");
+
+async function assertKyc(tx, rjId, amount) {
+  if (Number(amount) <= PAN_KYC_REQUIRED_ABOVE) return;
+  const kyc = await tx.rJPanKyc.findUnique({ where: { rjId } });
+  if (kyc?.status !== "verified") throw new Error("PAN_KYC_REQUIRED");
+}
+
+// Takes the money out of the wallet. The conditional update means the balance
+// can never go negative, even if two admin actions run at the same moment.
+async function debitWallet(tx, payout, adminId, note) {
+  await assertKyc(tx, payout.rjId, payout.amount);
+  const debited = await tx.rJWallet.updateMany({
+    where: { rjId: payout.rjId, balance: { gte: payout.amount } },
+    data: { balance: { decrement: payout.amount } },
+  });
+  if (debited.count !== 1) throw new Error("INSUFFICIENT_RJ_BALANCE");
+  const wallet = await tx.rJWallet.findUnique({ where: { rjId: payout.rjId } });
+  await tx.rJWalletTransaction.create({
+    data: {
+      rjId: payout.rjId,
+      type: "withdrawal",
+      amount: payout.amount,
+      balanceAfter: wallet.balance,
+      description: `Withdrawal ${payout.displayCode} ${note}`,
+      initiatedById: adminId ? BigInt(adminId) : null,
+    },
+  });
+}
 
 function buildWithdrawalWhere({ status, search, category, amountMin, amountMax, kycStatus, paymentMethod }) {
   const where = {};
@@ -158,42 +187,25 @@ async function approve(id, adminId) {
   return prisma.$transaction(async (tx) => {
     const payout = await tx.rJPayout.findUnique({ where: { id: BigInt(id) } });
     if (!payout) throw new Error("WITHDRAWAL_NOT_FOUND");
-    if (payout.status !== "pending") throw new Error("INVALID_STATUS_TRANSITION");
 
-    const wallet = await tx.rJWallet.findUnique({ where: { rjId: payout.rjId } });
-    if (!wallet || Number(wallet.balance) < Number(payout.amount)) {
-      throw new Error("INSUFFICIENT_RJ_BALANCE");
-    }
-
-    const newBalance = Number(wallet.balance) - Number(payout.amount);
-    await tx.rJWallet.update({ where: { rjId: payout.rjId }, data: { balance: newBalance } });
-
-    await tx.rJWalletTransaction.create({
-      data: {
-        rjId: payout.rjId,
-        type: "withdrawal",
-        amount: payout.amount,
-        balanceAfter: newBalance,
-        description: `Withdrawal ${payout.displayCode} approved`,
-        initiatedById: adminId ? BigInt(adminId) : null,
-      },
-    });
-
-    return tx.rJPayout.update({
-      where: { id: BigInt(id) },
+    // claim the row first: only one of two simultaneous clicks gets count = 1
+    const claimed = await tx.rJPayout.updateMany({
+      where: { id: payout.id, status: "pending" },
       data: { status: "processing", approvedAt: new Date(), processedById: adminId ? BigInt(adminId) : null },
-      include: detailInclude,
     });
+    if (claimed.count !== 1) throw new Error("INVALID_STATUS_TRANSITION");
+
+    await debitWallet(tx, payout, adminId, "approved"); // throwing rolls the claim back
+    return tx.rJPayout.findUnique({ where: { id: payout.id }, include: detailInclude });
   });
 }
 
 async function reject(id, { rejectionCode, rejectionReason }, adminId) {
   const payout = await prisma.rJPayout.findUnique({ where: { id: BigInt(id) } });
   if (!payout) throw new Error("WITHDRAWAL_NOT_FOUND");
-  if (payout.status !== "pending") throw new Error("INVALID_STATUS_TRANSITION");
 
-  return prisma.rJPayout.update({
-    where: { id: BigInt(id) },
+  const claimed = await prisma.rJPayout.updateMany({
+    where: { id: payout.id, status: "pending" },
     data: {
       status: "rejected",
       rejectionCode,
@@ -201,8 +213,9 @@ async function reject(id, { rejectionCode, rejectionReason }, adminId) {
       rejectedAt: new Date(),
       processedById: adminId ? BigInt(adminId) : null,
     },
-    include: detailInclude,
   });
+  if (claimed.count !== 1) throw new Error("INVALID_STATUS_TRANSITION");
+  return prisma.rJPayout.findUnique({ where: { id: payout.id }, include: detailInclude });
 }
 
 async function bulkApprove(ids, adminId) {
@@ -247,29 +260,9 @@ async function approveOverrule(id, adminId) {
   return prisma.$transaction(async (tx) => {
     const payout = await tx.rJPayout.findUnique({ where: { id: BigInt(id) } });
     if (!payout) throw new Error("WITHDRAWAL_NOT_FOUND");
-    if (payout.appealStatus !== "pending") throw new Error("NO_PENDING_APPEAL");
 
-    const wallet = await tx.rJWallet.findUnique({ where: { rjId: payout.rjId } });
-    if (!wallet || Number(wallet.balance) < Number(payout.amount)) {
-      throw new Error("INSUFFICIENT_RJ_BALANCE");
-    }
-
-    const newBalance = Number(wallet.balance) - Number(payout.amount);
-    await tx.rJWallet.update({ where: { rjId: payout.rjId }, data: { balance: newBalance } });
-
-    await tx.rJWalletTransaction.create({
-      data: {
-        rjId: payout.rjId,
-        type: "withdrawal",
-        amount: payout.amount,
-        balanceAfter: newBalance,
-        description: `Withdrawal ${payout.displayCode} approved on appeal overrule`,
-        initiatedById: adminId ? BigInt(adminId) : null,
-      },
-    });
-
-    return tx.rJPayout.update({
-      where: { id: BigInt(id) },
+    const claimed = await tx.rJPayout.updateMany({
+      where: { id: payout.id, status: "rejected", appealStatus: "pending" },
       data: {
         status: "processing",
         appealStatus: "accepted",
@@ -277,8 +270,11 @@ async function approveOverrule(id, adminId) {
         appealReviewedAt: new Date(),
         approvedAt: new Date(),
       },
-      include: detailInclude,
     });
+    if (claimed.count !== 1) throw new Error("NO_PENDING_APPEAL");
+
+    await debitWallet(tx, payout, adminId, "approved on appeal overrule");
+    return tx.rJPayout.findUnique({ where: { id: payout.id }, include: detailInclude });
   });
 }
 
@@ -290,8 +286,10 @@ function generateDisplayCode() {
 // RJ creates their own withdrawal request. Balance is only *validated* here,
 // not debited — the actual debit happens at admin approve() time, matching
 // the rest of the module's "debit on approval" convention.
-async function createWithdrawalRequest(rjId, { amount, method, vpa, bankAccountMasked, ifscCode }) {
+async function createWithdrawalRequest(rjId, { amount, method, vpa }) {
   return prisma.$transaction(async (tx) => {
+    // Lock this RJ's wallet row so two taps cannot both create a pending request.
+    await tx.rJWallet.updateMany({ where: { rjId: BigInt(rjId) }, data: { balance: { increment: 0 } } });
     const wallet = await tx.rJWallet.findUnique({ where: { rjId: BigInt(rjId) } });
     if (!wallet) throw new Error("RJ_WALLET_NOT_FOUND");
     if (Number(wallet.balance) < Number(amount)) throw new Error("INSUFFICIENT_RJ_BALANCE");
@@ -301,37 +299,39 @@ async function createWithdrawalRequest(rjId, { amount, method, vpa, bankAccountM
     const existingPending = await tx.rJPayout.findFirst({ where: { rjId: BigInt(rjId), status: "pending" } });
     if (existingPending) throw new Error("PENDING_REQUEST_EXISTS");
 
+    // Only her own, admin-verified UPI id can receive money.
+    const account = await tx.rJBankAccount.findFirst({
+      where: { rjId: BigInt(rjId), upiId: vpa, status: "verified", deletedAt: null },
+    });
+    if (!account) throw new Error("UPI_NOT_VERIFIED");
+    await assertKyc(tx, BigInt(rjId), amount);
+
     const rj = await tx.rJ.findUnique({ where: { id: BigInt(rjId) } });
 
-    let created;
-    let attempts = 0;
-    while (!created && attempts < 5) {
-      try {
-        created = await tx.rJPayout.create({
-          data: {
-            rjId: BigInt(rjId),
-            displayCode: generateDisplayCode(),
-            amount,
-            withdrawableBalance: wallet.balance,
-            status: "pending",
-            method,
-            vpa: vpa || null,
-            bankAccountMasked: bankAccountMasked || null,
-            ifscCode: ifscCode || null,
-            verificationPct: rj.verificationStatus === "verified" ? 100 : 60,
-            verificationChecklist: {
-              kycVerified: rj.verificationStatus === "verified",
-              payoutMethodProvided: !!(vpa || bankAccountMasked),
-            },
-          },
-          include: detailInclude,
-        });
-      } catch (err) {
-        if (err.code === "P2002") { attempts++; continue; } // displayCode collision — retry with a new one
-        throw err;
-      }
+    let displayCode;
+    for (let i = 0; i < 5 && !displayCode; i++) {
+      const code = generateDisplayCode();
+      if (!(await tx.rJPayout.findUnique({ where: { displayCode: code } }))) displayCode = code;
     }
-    if (!created) throw new Error("DISPLAY_CODE_GENERATION_FAILED");
+    if (!displayCode) throw new Error("DISPLAY_CODE_GENERATION_FAILED");
+
+    const created = await tx.rJPayout.create({
+      data: {
+        rjId: BigInt(rjId),
+        displayCode,
+        amount,
+        withdrawableBalance: wallet.balance,
+        status: "pending",
+        method,
+        vpa,
+        verificationPct: rj.verificationStatus === "verified" ? 100 : 60,
+        verificationChecklist: {
+          kycVerified: rj.verificationStatus === "verified",
+          payoutMethodProvided: true,
+        },
+      },
+      include: detailInclude,
+    });
     return created;
   });
 }

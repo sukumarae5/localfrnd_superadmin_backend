@@ -90,6 +90,7 @@ model RJ {
   @@index([verificationStatus])
   @@index([tier])
   @@map("rjs")
+  panKyc RJPanKyc?
 }
 
 model RJStatusHistory {
@@ -353,6 +354,27 @@ model RJRingSetting {
   updatedBy Admin? @relation(fields: [updatedById], references: [id])
 
   @@map("rj_ring_settings")
+}
+
+// PAN details for payouts. PAN is encrypted; panHash blocks reuse across RJs.
+model RJPanKyc {
+  id              BigInt    @id @default(autoincrement())
+  rjId            BigInt    @unique @map("rj_id")
+  panEncrypted    String    @map("pan_encrypted")
+  panHash         String    @unique @map("pan_hash") @db.VarChar(64)
+  panLast4        String    @map("pan_last4") @db.VarChar(4)
+  nameAsPerPan    String    @map("name_as_per_pan") @db.VarChar(100)
+  status          String    @default("pending") @db.VarChar(10) // pending | verified | rejected
+  rejectionReason String?   @map("rejection_reason")
+  reviewedById    BigInt?   @map("reviewed_by")
+  reviewedAt      DateTime? @map("reviewed_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  rj RJ @relation(fields: [rjId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("rj_pan_kyc")
 }
 
 model RJPayout {
