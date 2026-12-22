@@ -3,6 +3,7 @@ const ApiError = require("../../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../../constants");
 const repo = require("./rings.repository");
 const rjRepo = require("../profile/rj.repository");
+const { MIN_WITHDRAWAL_ABOVE, PAN_KYC_REQUIRED_ABOVE } = require("../../withdrawal/withdrawal.rules");
 
 function serializeWallet(wallet) {
   return {
@@ -57,7 +58,14 @@ async function getMyRingsSummary(rjId) {
     ...serializeWallet(wallet),
     conversionRate: setting.conversionRate,
     minConvertibleRings: setting.minConvertibleRings.toString(),
-    isEligibleToConvert: wallet.ringsBalance >= setting.minConvertibleRings,
+    // enough rings for the admin minimum AND worth more than the withdrawal minimum
+    isEligibleToConvert:
+      wallet.ringsBalance >= setting.minConvertibleRings &&
+      Number(wallet.ringsBalance) * Number(setting.conversionRate) > MIN_WITHDRAWAL_ABOVE,
+    withdrawalRules: {
+      minWithdrawalAbove: MIN_WITHDRAWAL_ABOVE,
+      panKycRequiredAbove: PAN_KYC_REQUIRED_ABOVE,
+    },
     recentConversions: recentConversions.map(serializeConversion),
   };
 }
