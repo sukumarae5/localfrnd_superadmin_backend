@@ -14,9 +14,25 @@ const {
   appealSchema,
   markPaidSchema,
   markFailedSchema,
+  submitPanSchema,
+  reviewPanSchema,
 } = require("./withdrawal.validation");
 
 const router = express.Router();
+const panKyc = require("./panKyc.service");
+const ApiResponse = require("../../utils/apiresponse.util");
+
+const send = (fn) => async (req, res, next) => {
+  try {
+    res.json(new ApiResponse(200, await fn(req)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+// RJ's PAN KYC (needed for large withdrawals)
+router.get("/mine/pan", authenticateRJ, send((req) => panKyc.getMine(req.rj.id)));
+router.post("/mine/pan", authenticateRJ, validate(submitPanSchema), send((req) => panKyc.submit(req.rj.id, req.body)));
 
 // ---- RJ-facing (mobile app) — RJ-scoped auth, not admin auth ----
 // Mirrors the rj/status.routes.js pattern: authenticateRJ applied per-route,
@@ -37,6 +53,12 @@ router.post("/mine/:id/appeal", authenticateRJ, validate(appealSchema), controll
 
 // ---- Admin-facing — everything below requires admin auth ----
 router.use(authenticate);
+
+// PAN review queue (registered before "/:id")
+const panAdmins = requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN);
+router.get("/pan-kyc", panAdmins, send((req) => panKyc.list(req.query.status)));
+router.patch("/pan-kyc/:rjId", panAdmins, validate(reviewPanSchema),
+  send((req) => panKyc.review(req.params.rjId, req.body, req.admin.adminId)));
 
 // GET /api/withdrawals?status=pending|approved|rejected&page=&limit=&search=&category=&kycStatus=
 router.get("/", validate(listWithdrawalsQuerySchema, "query"), controller.list);

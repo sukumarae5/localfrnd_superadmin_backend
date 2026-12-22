@@ -11,15 +11,6 @@ const ALGORITHM = "aes-256-gcm";
 function getKey() {
   const raw = process.env.GATEWAY_SECRET_ENCRYPTION_KEY;
 
-  console.log("========== GATEWAY ENCRYPTION KEY DEBUG ==========");
-  console.log("KEY EXISTS:", !!raw);
-  console.log("KEY LENGTH:", raw ? raw.length : "MISSING");
-  console.log(
-    "DECODED LENGTH:",
-    raw ? Buffer.from(raw, "base64").length : "MISSING"
-  );
-  console.log("===================================================");
-
   if (!raw) {
     throw new Error(
       "GATEWAY_SECRET_ENCRYPTION_KEY is not set in the environment"

@@ -2,6 +2,17 @@ const ApiError = require("../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../constants");
 const repo = require("./withdrawal.repository");
 
+// Plain-language status for the mobile app / admin badges.
+const STATUS_LABEL = {
+  pending: "Under review",
+  approved: "Approved - payment in progress",
+  processing: "Approved - payment in progress",
+  success: "Paid",
+  failed: "Payment failed - amount returned to wallet",
+  rejected: "Rejected",
+};
+
+// Step-by-step history of one withdrawal (same for admin screen and RJ app).
 function buildTimeline(p) {
   const t = [{ key: "requested", label: "Request submitted", at: p.createdAt }];
   if (p.approvedAt) t.push({ key: "approved", label: "Approved by admin", at: p.approvedAt });
@@ -126,13 +137,14 @@ function mapKnownErrors(err) {
     NOT_AWAITING_PAYMENT: [HTTP_STATUS.BAD_REQUEST, "Only an approved withdrawal that is awaiting payment can be marked paid or failed"],
     DUPLICATE_PAYMENT_REFERENCE: [HTTP_STATUS.CONFLICT, "This payment reference is already used on another withdrawal"],
     INSUFFICIENT_RJ_BALANCE: [HTTP_STATUS.BAD_REQUEST, "Wallet balance is insufficient for this payout"],
+    NO_PENDING_APPEAL: [HTTP_STATUS.BAD_REQUEST, "There is no pending appeal on this request"],
+    PAN_KYC_REQUIRED: [HTTP_STATUS.BAD_REQUEST, "Verified PAN KYC is required for this amount"],
+    UPI_NOT_VERIFIED: [HTTP_STATUS.BAD_REQUEST, "Choose a UPI ID that is added and verified on your account"],
     RJ_WALLET_NOT_FOUND: [HTTP_STATUS.NOT_FOUND, "RJ wallet not found"],
     PENDING_REQUEST_EXISTS: [HTTP_STATUS.CONFLICT, "You already have a pending withdrawal request — wait for it to be processed before raising another"],
     DISPLAY_CODE_GENERATION_FAILED: [HTTP_STATUS.INTERNAL_SERVER_ERROR, "Could not generate a withdrawal reference — please try again"],
     ONLY_REJECTED_CAN_APPEAL: [HTTP_STATUS.BAD_REQUEST, "Only a rejected withdrawal can be appealed"],
     APPEAL_ALREADY_PENDING: [HTTP_STATUS.CONFLICT, "An appeal is already pending review on this request"],
-    INSUFFICIENT_BALANCE: [HTTP_STATUS.BAD_REQUEST, "Insufficient wallet balance for this payout"],
-    KYC_VERIFICATION_REQUIRED: [HTTP_STATUS.BAD_REQUEST, "KYC verification required for withdrawals of 100 ruppes or more. Please complete KYC first."],
   };
   if (map[err.message]) throw new ApiError(...map[err.message]);
   throw err;
@@ -225,30 +237,6 @@ async function approveOverrule(id, adminId) {
 
 async function createWithdrawalRequest(rjId, body) {
   try {
-    // Feature: KYC check for withdrawals >= 100 ruppes
-    const wallet = await repo.findWallet(rjId);
-    if (!wallet) throw new ApiError(HTTP_STATUS.NOT_FOUND, "Wallet not found for this RJ");
-
-    const amount = Number(body.amount);
-
-    // If withdrawal is 100 ruppes or more, KYC verification is required
-    if (amount >= 100) {
-      const appRepo = require("../profile/application.repository");
-      const latestApp = await appRepo.findLatestByUserId(rjId);
-      if (!latestApp) {
-        throw new ApiError(HTTP_STATUS.BAD_REQUEST, "KYC verification required for withdrawals of 100 ruppes or more. Please complete KYC first. No application found.");
-      }
-      if (!latestApp.panMatch) {
-        throw new ApiError(HTTP_STATUS.BAD_REQUEST, "KYC verification required for withdrawals of 100 ruppes or more. PAN number must be verified. Please provide PAN details.");
-      }
-      if (!latestApp.aadhaarMatch) {
-        throw new ApiError(HTTP_STATUS.BAD_REQUEST, "KYC verification required for withdrawals of 100 ruppes or more. Aadhaar must be verified. Please complete Aadhaar verification.");
-      }
-    }
-
-    // For withdrawals < 100 ruppes, allow UPI without KYC
-    // (the existing balance check in the repository handles this)
-
     const payout = await repo.createWithdrawalRequest(rjId, body);
     // after the DB transaction has committed
     require("../adminAlerts/adminAlerts.service").notifyAdmins("withdrawal_request", `New withdrawal request ${payout.displayCode || ""}`.trim(), { displayCode: payout.displayCode || null });

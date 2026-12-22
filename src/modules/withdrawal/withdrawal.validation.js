@@ -1,6 +1,7 @@
 const Joi = require("joi");
 const { WITHDRAWAL_STATUSES, REJECTION_CODES } = require("./withdrawal.constants");
 const { PAYMENT_METHODS } = require("../wallet/wallet.constants");
+const { MIN_WITHDRAWAL_ABOVE } = require("./withdrawal.rules");
 
 const listWithdrawalsQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).optional(),
@@ -36,23 +37,20 @@ const bulkRejectSchema = bulkIdsSchema.keys({
 // { amount, method, vpa, bankAccountMasked, ifscCode } from the body, so
 // those are the real fields the service layer expects.
 const createWithdrawalSchema = Joi.object({
-  amount: Joi.number().positive().precision(2).required(),
-  method: Joi.string().valid(...PAYMENT_METHODS).required(),
-  vpa: Joi.string().trim().max(150).when("method", {
-    is: "upi",
-    then: Joi.required(),
-    otherwise: Joi.optional().allow("", null),
-  }),
-  bankAccountMasked: Joi.string().trim().max(30).when("method", {
-    is: "bank_transfer",
-    then: Joi.required(),
-    otherwise: Joi.optional().allow("", null),
-  }),
-  ifscCode: Joi.string().trim().uppercase().max(15).when("method", {
-    is: "bank_transfer",
-    then: Joi.required(),
-    otherwise: Joi.optional().allow("", null),
-  }),
+  amount: Joi.number().greater(MIN_WITHDRAWAL_ABOVE).precision(2).required(),
+  method: Joi.string().valid("upi").required(),
+  vpa: Joi.string().trim().max(150).pattern(/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/, "UPI ID").required(),
+});
+
+const submitPanSchema = Joi.object({
+  pan: Joi.string().trim().uppercase().pattern(/^[A-Z]{5}[0-9]{4}[A-Z]$/, "PAN").required(),
+  nameAsPerPan: Joi.string().trim().min(2).max(100).required(),
+});
+
+const reviewPanSchema = Joi.object({
+  decision: Joi.string().valid("verified", "rejected").required(),
+  nameAsPerPan: Joi.string().trim().required(),
+  reason: Joi.string().trim().max(500).when("decision", { is: "rejected", then: Joi.required() }),
 });
 
 const listMyWithdrawalsQuerySchema = Joi.object({
@@ -76,6 +74,8 @@ const markFailedSchema = Joi.object({
 });
 
 module.exports = {
+  submitPanSchema,
+  reviewPanSchema,
   markPaidSchema,
   markFailedSchema,
   listWithdrawalsQuerySchema,
