@@ -68,6 +68,8 @@ const markLogin = (userId) => {
  * instead of introducing a second, overlapping sessions table.
  * Requires `refreshTokenHash` and `expiresAt` columns — see README diff.
  */
+const { logActivity } = require("../activity/activity.logger");
+
 const createUserSession = async (data) => {
   try {
     console.log("Creating session...");
@@ -76,7 +78,10 @@ const createUserSession = async (data) => {
       data,
     });
 
-    console.log("Session created:", session);
+    await logActivity({
+      userId: session.userId, code: "login", label: "Login",
+      ipAddress: session.ipAddress, deviceInfo: session.deviceInfo, location: session.location,
+    });
 
     return session;
   } catch (err) {

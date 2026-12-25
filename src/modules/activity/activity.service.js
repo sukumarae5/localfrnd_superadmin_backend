@@ -5,6 +5,7 @@ const repo = require("./activity.repository");
 function serializeLog(l) {
   return {
     id: l.id.toString(),
+    userId: l.userId.toString(),
     user: { fullName: l.user.fullName, displayCode: l.user.displayCode, avatarUrl: l.user.avatarUrl },
     activityType: l.activityType.label,
     activityCode: l.activityType.code,
@@ -19,6 +20,7 @@ function serializeLog(l) {
 function serializeSession(s) {
   return {
     id: s.id.toString(),
+    userId: s.userId.toString(),
     user: { fullName: s.user.fullName, displayCode: s.user.displayCode, avatarUrl: s.user.avatarUrl },
     deviceInfo: s.deviceInfo,
     platform: s.platform,
@@ -76,7 +78,42 @@ async function endSession(id) {
   if (!session.isActive) throw new ApiError(HTTP_STATUS.BAD_REQUEST, "Session is already ended");
 
   const updated = await repo.endSession(id);
+  await logActivity({
+    userId: updated.userId, code: "session_terminated", label: "Session terminated by admin",
+    riskLevel: "medium", metadata: { sessionId: String(id) },
+  });
   return { id: updated.id.toString(), isActive: updated.isActive, endedAt: updated.endedAt };
 }
 
-module.exports = { getStats, getLiveFeed, listLogs, listSessions, endSession };
+async function getTelemetry(userId) {
+  const [logs, sessions] = await Promise.all([
+    prisma.userActivityLog.findMany({ where: { userId: BigInt(userId) }, include: { activityType: true, user: true }, orderBy: { createdAt: "desc" }, take: 20 }),
+    repo.listSessions({ userId, page: 1, limit: 10 }),
+  ]);
+  return { timeline: logs.map(serializeLog), sessions: sessions.sessions.map(serializeSession) };
+}
+
+// Last 7 days (UTC): daily active users, platform share and high-risk events
+async function getAnalytics() {
+  const since = new Date(Date.now() - 6 * 86400000);
+  since.setUTCHours(0, 0, 0, 0);
+  const [logs, sessions, alerts] = await Promise.all([
+    prisma.userActivityLog.findMany({ where: { createdAt: { gte: since } }, select: { userId: true, createdAt: true } }),
+    prisma.userSession.groupBy({ by: ["platform"], where: { startedAt: { gte: since } }, _count: { _all: true } }),
+    prisma.userActivityLog.findMany({ where: { riskLevel: "high", createdAt: { gte: since } }, include: { activityType: true, user: true }, orderBy: { createdAt: "desc" }, take: 5 }),
+  ]);
+  const dailyActive = Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(since.getTime() + i * 86400000).toISOString().slice(0, 10);
+    return { date, v: new Set(logs.filter((l) => l.createdAt.toISOString().startsWith(date)).map((l) => String(l.userId))).size };
+  });
+  return {
+    dailyActive,
+    platforms: sessions.map((s) => ({ name: s.platform || "Unknown", count: s._count._all })),
+    alerts: alerts.map(serializeLog),
+  };
+}
+
+const { logActivity } = require("./activity.logger");
+const { prisma } = require("../../config/database");
+
+module.exports = { getTelemetry, getAnalytics, getStats, getLiveFeed, listLogs, listSessions, endSession };

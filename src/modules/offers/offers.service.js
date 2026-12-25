@@ -41,7 +41,9 @@ function computeRoi(revenueGenerated, discountValue, redemptions) {
 function deriveStatus(offer) {
   // status is admin-controlled (DRAFT/PAUSED explicitly), but ACTIVE/SCHEDULED/EXPIRED
   // auto-resolve against the current time so a screen refresh never shows a stale badge.
-  if (offer.status === OFFER_STATUS.DRAFT || offer.isPaused) return offer.status;
+  if (offer.status === OFFER_STATUS.DRAFT) return OFFER_STATUS.DRAFT;
+  if (offer.status === OFFER_STATUS.EXPIRED) return OFFER_STATUS.EXPIRED; // manually expired
+  if (offer.isPaused) return OFFER_STATUS.PAUSED;
 
   const now = new Date();
   if (offer.endAt && offer.endAt < now) return OFFER_STATUS.EXPIRED;
@@ -159,7 +161,9 @@ async function createOffer(payload, file, adminId) {
     bannerImagePublicId = uploaded.public_id;
   }
 
-  const status = payload.startAt && new Date(payload.startAt) > new Date() ? OFFER_STATUS.SCHEDULED : payload.status || OFFER_STATUS.ACTIVE;
+  const isFuture = payload.startAt && new Date(payload.startAt) > new Date();
+  let status = payload.status || OFFER_STATUS.ACTIVE;
+  if (isFuture && status !== OFFER_STATUS.DRAFT) status = OFFER_STATUS.SCHEDULED;
 
   const offer = await repo.createOffer({
     ...payload,
@@ -167,7 +171,8 @@ async function createOffer(payload, file, adminId) {
     displayCode,
     bannerImageUrl,
     bannerImagePublicId,
-    status,
+    status: status === OFFER_STATUS.PAUSED ? OFFER_STATUS.ACTIVE : status,
+    isPaused: status === OFFER_STATUS.PAUSED,
     createdById: adminId,
     updatedById: adminId,
   });
@@ -188,6 +193,12 @@ async function updateOffer(publicId, payload, file, adminId) {
   if (payload.couponCode && payload.couponCode.toUpperCase() !== existing.couponCode) {
     const clash = await repo.findOfferByCouponCode(payload.couponCode);
     if (clash) throw new ApiError(HTTP_STATUS.CONFLICT, "This coupon code is already in use");
+  }
+
+  const startAt = payload.startAt !== undefined ? payload.startAt : existing.startAt;
+  const endAt = payload.endAt !== undefined ? payload.endAt : existing.endAt;
+  if (startAt && endAt && new Date(endAt) < new Date(startAt)) {
+    throw new ApiError(HTTP_STATUS.BAD_REQUEST, "End date must be after the start date");
   }
 
   const data = { ...payload, updatedById: adminId };
@@ -240,7 +251,10 @@ async function changeStatus(publicId, newStatus, note, adminId) {
 
   await repo.createAuditLog({
     offerId: existing.id,
-    action: actionMap[newStatus] || OFFER_AUDIT_ACTION.STATUS_CHANGED,
+    action:
+      existing.isPaused && newStatus === OFFER_STATUS.ACTIVE
+        ? OFFER_AUDIT_ACTION.RESUMED
+        : actionMap[newStatus] || OFFER_AUDIT_ACTION.STATUS_CHANGED,
     note: note || `Status changed to ${newStatus}`,
     performedByAdminId: adminId,
   });

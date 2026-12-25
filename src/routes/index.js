@@ -144,6 +144,7 @@ router.use("/coin-transactions", coinTransactionRoutes);
 router.use("/user/coins", userCoinRoutes);
 router.use("/user/plans", userPlanPurchaseRoutes);
 router.use("/recharge-offers", offersRoutes);
+router.use("/coin-packages", require("../modules/coinPackage/coinPackage.routes"));
 router.use("/payments", paymentsRoutes);
 
 router.use("/payment-gateways", paymentGatewayRoutes);
