@@ -17,13 +17,35 @@ const offerListSelect = {
   redemptionsCount: true,
   revenueGenerated: true,
   createdAt: true,
+  description: true,
+  applicableToAll: true,
+  applicablePlanIds: true,
+  viewsCount: true,
+  clicksCount: true,
+  bonusCoinsIssued: true,
 };
+
+// Must mirror deriveStatus() in offers.service.js, so filters and counts match the badges.
+function effectiveStatusWhere(status) {
+  const now = new Date();
+  const notEnded = { OR: [{ endAt: null }, { endAt: { gte: now } }] };
+  const started = { OR: [{ startAt: null }, { startAt: { lte: now } }] };
+  const live = { status: { notIn: ["DRAFT", "EXPIRED"] }, isPaused: false };
+
+  if (status === "DRAFT") return { status: "DRAFT" };
+  if (status === "PAUSED") return { status: { notIn: ["DRAFT", "EXPIRED"] }, isPaused: true };
+  if (status === "EXPIRED") {
+    return { OR: [{ status: "EXPIRED" }, { ...live, endAt: { lt: now } }] };
+  }
+  if (status === "SCHEDULED") return { ...live, AND: [notEnded, { startAt: { gt: now } }] };
+  return { ...live, AND: [notEnded, started] };
+}
 
 function buildWhere(filters = {}) {
   const where = { isDeleted: false };
 
   if (filters.offerType) where.offerType = filters.offerType;
-  if (filters.status) where.status = filters.status;
+  if (filters.status) where.AND = [effectiveStatusWhere(filters.status)];
   if (filters.discountType) where.discountType = filters.discountType;
 
   if (filters.search) {
@@ -115,9 +137,9 @@ function listAuditLogs(offerId) {
 async function getDashboardSummary() {
   const [total, active, scheduled, expired, aggregates] = await prisma.$transaction([
     prisma.offer.count({ where: { isDeleted: false } }),
-    prisma.offer.count({ where: { isDeleted: false, status: "ACTIVE" } }),
-    prisma.offer.count({ where: { isDeleted: false, status: "SCHEDULED" } }),
-    prisma.offer.count({ where: { isDeleted: false, status: "EXPIRED" } }),
+    prisma.offer.count({ where: { isDeleted: false, ...effectiveStatusWhere("ACTIVE") } }),
+    prisma.offer.count({ where: { isDeleted: false, ...effectiveStatusWhere("SCHEDULED") } }),
+    prisma.offer.count({ where: { isDeleted: false, ...effectiveStatusWhere("EXPIRED") } }),
     prisma.offer.aggregate({
       where: { isDeleted: false },
       _sum: {

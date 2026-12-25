@@ -15,6 +15,14 @@ const {
 
 const router = express.Router();
 
+// Multipart requests cannot send null, so a blank value means "clear this field".
+function blankToNull(req, res, next) {
+  ["minPurchaseAmount", "maxRedemptions", "startAt", "endAt"].forEach((key) => {
+    if (req.body && req.body[key] === "") req.body[key] = null;
+  });
+  next();
+}
+
 router.use(authenticate);
 
 // ---- Dashboard (stat cards + conversion funnel + daily redemptions + recent activity) ----
@@ -46,6 +54,7 @@ router.put(
   requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
   validate(publicIdParam, "params"),
   uploadMemory.single("banner"),
+  blankToNull,
   validate(updateOfferSchema, "body"),
   controller.update
 );

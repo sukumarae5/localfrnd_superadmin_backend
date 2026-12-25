@@ -8,6 +8,8 @@ const { listLogsQuerySchema, listSessionsQuerySchema, feedQuerySchema } = requir
 const router = express.Router();
 router.use(authenticate);
 
+router.get("/analytics", controller.analytics);
+router.get("/users/:userId/telemetry", controller.telemetry);
 router.get("/stats", controller.stats);
 router.get("/feed", validate(feedQuerySchema, "query"), controller.feed);
 router.get("/logs", validate(listLogsQuerySchema, "query"), controller.logs);

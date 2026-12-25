@@ -61,7 +61,7 @@ function getLiveFeed(limit = 10) {
     take: limit,
     orderBy: { createdAt: "desc" },
     include: {
-      user: { select: { fullName: true, avatarUrl: true } },
+      user: { select: { fullName: true, displayCode: true, avatarUrl: true } },
       activityType: { select: { code: true, label: true } },
     },
   });

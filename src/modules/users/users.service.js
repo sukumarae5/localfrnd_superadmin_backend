@@ -250,7 +250,8 @@ async function createUser({
 
   // Automatically verify after all profile creation steps succeed.
   await repo.markAutomaticallyVerified(created.id);
-
+  await repo.markAutomaticallyVerified(id); 
+  
   // Fetch the final record with the latest verification fields.
   const user = await repo.findById(created.id);
 

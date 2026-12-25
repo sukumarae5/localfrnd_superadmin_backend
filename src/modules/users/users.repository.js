@@ -30,7 +30,12 @@ async function listUsers({ page, limit, search, status, verificationStatus, onli
       skip,
       take: limit,
       orderBy: { [sortBy]: sortOrder },
-      include: { currentSubscription: true, wallet: true },
+      include: {
+  currentSubscription: true,
+  wallet: true,
+  languages: { include: { language: true } },
+  verifiedBy: true,
+},
     }),
     prisma.user.count({ where }),
   ]);

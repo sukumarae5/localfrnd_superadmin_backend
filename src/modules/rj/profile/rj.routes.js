@@ -14,11 +14,31 @@ const {
 } = require("./rj.validation");
 
 const router = express.Router();
+const { prisma } = require("../../../config/database");
 
 router.use(authenticate);
 
 // GET /api/rj?page=&limit=&search=&status=&verificationStatus=&tier=&categoryId=&onlineOnly=&sortBy=&sortOrder=
 router.get("/", validate(listRJsQuerySchema, "query"), controller.list);
+
+// Rings per RJ for the admin dashboard (must stay above "/:id")
+router.get("/rings-summary", async (req, res, next) => {
+  try {
+    const [wallets, earned, converted] = await Promise.all([
+      prisma.rJWallet.findMany({ select: { rjId: true, ringsBalance: true, balance: true } }),
+      prisma.rJRingTransaction.groupBy({ by: ["rjId"], where: { rings: { gt: 0 }, conversionId: null }, _sum: { rings: true } }),
+      prisma.rJRingConversion.groupBy({ by: ["rjId"], _sum: { ringsConverted: true } }),
+    ]);
+    const data = {};
+    const row = (id) => (data[String(id)] ||= { earned: 0, inWallet: 0, converted: 0, walletAmount: 0 });
+    wallets.forEach((w) => Object.assign(row(w.rjId), { inWallet: Number(w.ringsBalance), walletAmount: Number(w.balance) }));
+    earned.forEach((e) => (row(e.rjId).earned = Number(e._sum.rings || 0)));
+    converted.forEach((c) => (row(c.rjId).converted = Number(c._sum.ringsConverted || 0)));
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
 
 // GET /api/rj/:id
 router.get("/:id", controller.getOne);

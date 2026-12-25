@@ -38,3 +38,19 @@ async function endSession(req, res, next) {
 }
 
 module.exports = { stats, feed, logs, sessions, endSession };
+// Telemetry and analytics
+module.exports.telemetry = async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(req.params.userId)) return res.status(400).json({ success: false, message: "Invalid user id" });
+    res.json({ success: true, data: await require("./activity.service").getTelemetry(Number(req.params.userId)) });
+  } catch (error) {
+    next(error);
+  }
+};
+module.exports.analytics = async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await require("./activity.service").getAnalytics() });
+  } catch (error) {
+    next(error);
+  }
+};
