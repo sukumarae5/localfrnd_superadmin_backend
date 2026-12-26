@@ -46,15 +46,6 @@ const listCoinTransactionsSchema =
       .optional(),
   });
 
-const initiatePurchaseSchema =
-  Joi.object({
-    coinPackageId: Joi.number()
-      .integer()
-      .positive()
-      .required(),
-  });
-
 module.exports = {
   listCoinTransactionsSchema,
-  initiatePurchaseSchema,
 };

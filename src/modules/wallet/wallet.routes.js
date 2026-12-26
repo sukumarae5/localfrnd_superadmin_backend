@@ -22,6 +22,7 @@ const {
   listTxnsQuerySchema,
 } = require("./wallet.validation");
 
+const { ledgerQuerySchema, listLedger } = require("./wallet.ledger");
 const router = express.Router();
 
 
@@ -39,6 +40,13 @@ router.get(
   validate(listWalletsQuerySchema, "query"),
   controller.list
 );
+router.get(
+  "/transactions",
+  requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
+  validate(ledgerQuerySchema, "query"),
+  listLedger
+);
+
 router.get(
   "/:userId/transactions",
   validate(listTxnsQuerySchema, "query"),
