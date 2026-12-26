@@ -39,7 +39,6 @@ const splashScreenRoutes = require("../modules/splashscreen/splashScreen.routes"
 const bannersRoutes = require("../modules/banners/banners.routes");
 const bannersPublicRoutes = require("../modules/banners/banners.public.routes");
 const bankAccountRoutes = require("../modules/bankaccount/bankaccount.routes");
-const coinTransactionRoutes = require("../modules/coinTransaction/coinTransaction.routes");
 const userCoinRoutes = require("../modules/coinTransaction/userCoin.routes");
 const userPlanPurchaseRoutes = require("../modules/userPlanPurchase/userPlanPurchase.routes");
 const paymentsRoutes = require("../modules/payments/payments.routes");
@@ -140,10 +139,10 @@ router.use("/user", userAvatarRoutes);
 router.use("/splash-screens", splashScreenRoutes);
 router.use("/admin/banners", bannersRoutes);
 router.use("/public/banners", bannersPublicRoutes);
-router.use("/coin-transactions", coinTransactionRoutes);
 router.use("/user/coins", userCoinRoutes);
 router.use("/user/plans", userPlanPurchaseRoutes);
 router.use("/recharge-offers", offersRoutes);
+router.use("/offers", require("../modules/offers/offers.public.routes"));
 router.use("/payments", paymentsRoutes);
 
 router.use("/payment-gateways", paymentGatewayRoutes);
