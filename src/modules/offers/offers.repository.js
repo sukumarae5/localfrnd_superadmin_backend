@@ -81,6 +81,14 @@ function listOffers({ filters, page, limit, sortBy, sortOrder }) {
   ]);
 }
 
+function listLiveOffers() {
+  return prisma.offer.findMany({
+    where: { isDeleted: false, AND: [effectiveStatusWhere("ACTIVE")] },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+}
+
 function findOfferByPublicId(publicId, { includeDetails = false } = {}) {
   return prisma.offer.findFirst({
     where: { publicId, isDeleted: false },
@@ -198,6 +206,7 @@ async function incrementClicks(id) {
 }
 
 module.exports = {
+  listLiveOffers,
   listOffers,
   findOfferByPublicId,
   findOfferById,
