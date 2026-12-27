@@ -44,6 +44,7 @@ enum NotificationType {
   message
   call
   missed_call
+  announcement
 
   @@map("social_notification_type")
 }
@@ -164,17 +165,42 @@ model MessageRead {
 
 model UserNotification {
   id         BigInt           @id @default(autoincrement())
-  senderId   BigInt           @map("sender_id")
+  senderId   BigInt?          @map("sender_id")
   receiverId BigInt           @map("receiver_id")
   type       NotificationType
   message    String           @db.VarChar(255)
   isRead     Boolean          @default(false) @map("is_read")
   createdAt  DateTime         @default(now()) @map("created_at")
 
-  sender   User @relation("SocialNotificationSender", fields: [senderId], references: [id], onDelete: Cascade)
+  sender   User? @relation("SocialNotificationSender", fields: [senderId], references: [id], onDelete: Cascade)
   receiver User @relation("SocialNotificationReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
 
   @@index([receiverId, isRead, createdAt])
   @@index([senderId, receiverId, type, createdAt])
   @@map("user_notifications")
+}
+
+model Announcement {
+  id          BigInt   @id @default(autoincrement())
+  title       String   @db.VarChar(60)
+  body        String   @db.VarChar(190)
+  audience    String   @db.VarChar(10)
+  category    String   @db.VarChar(20)
+  priority    String   @db.VarChar(10)
+  recipients  Int      @default(0)
+  createdById BigInt   @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("announcements")
+}
+
+model DeviceToken {
+  id        BigInt   @id @default(autoincrement())
+  userId    BigInt   @map("user_id")
+  token     String   @unique @db.VarChar(512)
+  platform  String   @db.VarChar(10)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@map("device_tokens")
 }
