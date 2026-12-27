@@ -7,13 +7,17 @@ const repo = require("./notification.repository");
 const { NOTIFICATION_TYPES } = require("./notification.constants");
 
 function serializeNotification(n) {
+  // The app merges items with the same sender and type, so each announcement gets its own id.
+  const fromAdmin = n.type === "announcement" && !n.sender;
   return {
     id: n.id.toString(),
     type: n.type,
     message: n.message,
     isRead: n.isRead,
     createdAt: n.createdAt,
-    sender: n.sender
+    sender: fromAdmin
+      ? { userId: `announcement-${n.id}`, publicId: null, fullName: "Local Frnd", avatarUrl: null }
+      : n.sender
       ? {
           userId: n.sender.id.toString(),
           publicId: n.sender.publicId,

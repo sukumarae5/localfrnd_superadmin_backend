@@ -141,6 +141,7 @@ router.use("/admin/banners", bannersRoutes);
 router.use("/public/banners", bannersPublicRoutes);
 router.use("/user/coins", userCoinRoutes);
 router.use("/user/plans", userPlanPurchaseRoutes);
+router.use("/admin/announcements", require("../modules/announcements/announcements.routes"));
 router.use("/recharge-offers", offersRoutes);
 router.use("/offers", require("../modules/offers/offers.public.routes"));
 router.use("/payments", paymentsRoutes);

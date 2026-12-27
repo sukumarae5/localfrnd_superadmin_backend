@@ -110,7 +110,7 @@ async function dailyRegularCalls(since) {
 
 async function dailyFriendCalls(since) {
   return prisma.$queryRaw`
-    SELECT date_trunc('day', created_at)::date AS day, call_type::text AS call_type,
+    SELECT date_trunc('day', created_at)::date AS day, "callType"::text AS call_type,
            COUNT(*)::int AS n, COALESCE(SUM(duration_secs),0)::int AS secs
     FROM friend_call_sessions WHERE created_at >= ${since} GROUP BY 1, 2`;
 }
