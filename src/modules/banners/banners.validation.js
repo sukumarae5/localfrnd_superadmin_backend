@@ -13,6 +13,8 @@ const publicIdParam = Joi.object({
 });
 
 const createBannerSchema = Joi.object({
+  // Who sees it in the app: recharging users, RJs, or both.
+  appAudience: Joi.string().valid("users", "rjs", "all"),
   title: Joi.string().trim().min(2).max(150).required(),
 
   bannerType: Joi.string()
