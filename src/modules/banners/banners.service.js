@@ -300,8 +300,10 @@ async function getTopPerforming(bannerType, limit) {
 
 // A banner that promotes a coupon ("coupon:CODE") is hidden once that coupon stops working.
 async function getActiveBanners(query, userId) {
-  const rj = await prisma.rJ.findUnique({ where: { userId: BigInt(userId) }, select: { id: true } });
-  const banners = await repository.listActiveBanners({ ...query, viewer: rj ? "rjs" : "users" });
+  // Same rule as the app: female accounts use the RJ screens, everyone else the user screens.
+  const user = await prisma.user.findUnique({ where: { id: BigInt(userId) }, select: { gender: true } });
+  const viewer = user?.gender === "female" ? "rjs" : "users";
+  const banners = await repository.listActiveBanners({ ...query, viewer });
   if (!banners.some((b) => b.deepLink?.startsWith("coupon:"))) return banners;
 
   const live = new Set(

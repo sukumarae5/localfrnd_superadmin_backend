@@ -1,3 +1,4 @@
+// Admin announcements. Sending writes one in-app notification per recipient.
 const express = require("express");
 const Joi = require("joi");
 const { authenticate, requireRole } = require("../../middleware/auth.middleware");
@@ -63,7 +64,7 @@ router.post("/", validate(schema), async (req, res, next) => {
         FROM users u
         WHERE u.deleted_at IS NULL AND u.status::text = 'active'
           AND (${audience} = 'all'
-            OR (${audience} = 'rjs') = EXISTS (SELECT 1 FROM rjs r WHERE r.user_id = u.id))`;
+            OR (${audience} = 'rjs') = (COALESCE(u.gender::text, '') = 'female'))`;
       return tx.announcement.update({ where: { id: row.id }, data: { recipients } });
     }, { timeout: 30000 });
     let pushStatus = "not_requested";

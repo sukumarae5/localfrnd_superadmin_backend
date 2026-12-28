@@ -22,7 +22,7 @@ async function findTokens(audience) {
     SELECT d.token FROM device_tokens d JOIN users u ON u.id = d.user_id
     WHERE u.deleted_at IS NULL AND u.status::text = 'active'
       AND (${audience} = 'all'
-        OR (${audience} = 'rjs') = EXISTS (SELECT 1 FROM rjs r WHERE r.user_id = u.id))`;
+        OR (${audience} = 'rjs') = (COALESCE(u.gender::text, '') = 'female'))`;
   return rows.map((r) => r.token);
 }
 
