@@ -126,64 +126,6 @@ async function create({ paymentId, requestedAmount, reason, requestedById }) {
   return created;
 }
 
-/*
-Approves a refund: credits the user's wallet, marks the Refund completed,
-and marks the source Payment as refunded -- all in one transaction so a
-partial refund state can never be persisted.
-*/
-async function approve(id, { approvedAmount, resolutionNote, resolvedById }) {
-  return prisma.$transaction(async (tx) => {
-    const refund = await tx.refund.findUnique({
-      where: { id: BigInt(id) },
-      include: { payment: true },
-    });
-
-    if (!refund) throw new Error("REFUND_NOT_FOUND");
-    if (refund.status !== "pending") throw new Error("REFUND_NOT_PENDING");
-
-    const amount = approvedAmount || Number(refund.requestedAmount);
-
-    const wallet = await tx.userWallet.findUnique({ where: { userId: refund.payment.userId } });
-    if (!wallet) throw new Error("WALLET_NOT_FOUND");
-
-    const updatedWallet = await tx.userWallet.update({
-      where: { userId: refund.payment.userId },
-      data: { balance: Number(wallet.balance) + amount },
-    });
-
-    await tx.walletTransaction.create({
-      data: {
-        userId: refund.payment.userId,
-        type: "refund",
-        status: "completed",
-        amount,
-        coins: 0,
-        balanceAfter: updatedWallet.balance,
-        description: `Refund for payment ${refund.payment.displayCode}`,
-        referenceId: refund.displayCode,
-        initiatedById: resolvedById ? BigInt(resolvedById) : null,
-      },
-    });
-
-    await tx.payment.update({
-      where: { id: refund.paymentId },
-      data: { status: "refunded" },
-    });
-
-    return tx.refund.update({
-      where: { id: BigInt(id) },
-      data: {
-        status: "completed",
-        approvedAmount: amount,
-        resolutionNote: resolutionNote || null,
-        resolvedById: resolvedById ? BigInt(resolvedById) : null,
-        resolvedAt: new Date(),
-      },
-      include: detailInclude,
-    });
-  });
-}
-
 async function reject(id, { resolutionNote, resolvedById }) {
   const refund = await prisma.refund.findUnique({ where: { id: BigInt(id) } });
 
@@ -207,6 +149,5 @@ module.exports = {
   findByIdOrCode,
   getStats,
   create,
-  approve,
   reject,
 };

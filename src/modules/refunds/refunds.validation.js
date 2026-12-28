@@ -21,7 +21,13 @@ const resolveRefundSchema = Joi.object({
   resolutionNote: Joi.string().trim().max(500).allow("", null).optional(),
 });
 
+// Approving needs an explicit choice, so money is never sent by accident.
+const approveRefundSchema = resolveRefundSchema.keys({
+  moneyBack: Joi.string().valid("razorpay", "manual").required(),
+});
+
 module.exports = {
+  approveRefundSchema,
   listRefundsSchema,
   createRefundSchema,
   resolveRefundSchema,

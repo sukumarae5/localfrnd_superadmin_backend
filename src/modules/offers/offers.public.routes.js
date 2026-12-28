@@ -7,7 +7,7 @@ const repo = require("./offers.repository");
 const router = express.Router();
 router.use(authenticateUser);
 
-// Live offers for the mobile app. Coupon codes are left out until purchase accepts them.
+// Live offers for the mobile app.
 router.get("/", async (req, res, next) => {
   try {
     const rows = await repo.listLiveOffers();
@@ -16,6 +16,7 @@ router.get("/", async (req, res, next) => {
       .map((o) => ({
         publicId: o.publicId,
         title: o.name,
+        couponCode: o.couponCode,
         description: o.description,
         imageUrl: o.bannerImageUrl,
         offerType: o.offerType,

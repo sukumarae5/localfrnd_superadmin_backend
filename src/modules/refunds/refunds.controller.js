@@ -46,7 +46,7 @@ async function create(req, res, next) {
 async function approve(req, res, next) {
   try {
     const refund = await service.approveRefund(req.params.id, req.body, toAdminId(req));
-    res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, { refund }, "Refund approved and wallet credited"));
+    res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, { refund }, "Refund approved and coins removed"));
   } catch (error) {
     next(error);
   }

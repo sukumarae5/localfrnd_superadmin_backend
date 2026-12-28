@@ -32,6 +32,9 @@ enum PaymentGatewayName {
 // Payment is the external ledger (what happened at the gateway).
 // One successful Payment can produce one WalletTransaction/CoinTransaction.
 model Payment {
+  offerId         BigInt?  @map("offer_id")
+  offerBonusCoins Int      @default(0) @map("offer_bonus_coins")
+  offerDiscount   Decimal  @default(0) @map("offer_discount") @db.Decimal(10, 2)
   id       BigInt @id @default(autoincrement())
   publicId String @unique @default(uuid()) @map("public_id") @db.Uuid
 

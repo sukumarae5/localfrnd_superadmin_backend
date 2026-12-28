@@ -16,7 +16,6 @@ const {
   updatePlanSchema,
   setPlanActiveSchema,
   listPlansQuerySchema,
-  refundPurchaseSchema,
   assignSubscriptionSchema,
   listSubscriptionsQuerySchema,
 } = require("./plans.validation");
@@ -87,14 +86,6 @@ router.post(
 // Recharge Plan purchases are handled only by /user/plans/purchase/*
 // after Razorpay verification. No direct-credit purchase endpoint here.
 
-// Refund purchase
-router.post(
-  "/purchases/refund",
-  authenticate,
-  requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
-  validate(refundPurchaseSchema),
-  controller.refund
-);
 
 // Legacy subscription APIs
 router.get(
