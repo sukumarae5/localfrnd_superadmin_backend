@@ -4,7 +4,7 @@ const { HTTP_STATUS } = require("../../constants");
 
 async function getActiveBanners(req, res, next) {
   try {
-    const banners = await service.getActiveBanners(req.query);
+    const banners = await service.getActiveBanners(req.query, req.user.id);
     return res
       .status(HTTP_STATUS.OK)
       .json(new ApiResponse(HTTP_STATUS.OK, banners, "Active banners fetched successfully"));

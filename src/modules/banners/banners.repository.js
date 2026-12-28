@@ -87,13 +87,14 @@ async function listBanners({ filters, page, limit, sortBy, sortOrder }) {
   return { items, total };
 }
 
-async function listActiveBanners({ bannerType, platform, position }) {
+async function listActiveBanners({ bannerType, platform, position, viewer }) {
   const now = new Date();
   const where = {
     isDeleted: false,
     status: "ACTIVE",
     bannerType,
     platforms: { has: platform },
+    appAudience: { in: ["all", viewer] },
     AND: [
       { OR: [{ startAt: null }, { startAt: { lte: now } }] },
       { OR: [{ endAt: null }, { endAt: { gte: now } }] },

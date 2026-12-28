@@ -60,6 +60,7 @@ enum BannerStatus {
 }
 
 model Banner {
+  appAudience String @default("all") @map("app_audience") @db.VarChar(10)
   id          BigInt @id @default(autoincrement())
   publicId    String @unique @default(uuid()) @map("public_id")
   displayCode String @unique @map("display_code") // e.g. BN-89241

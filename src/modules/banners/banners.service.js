@@ -1,5 +1,7 @@
 const crypto = require("crypto");
 const repository = require("./banners.repository");
+const offersRepository = require("../offers/offers.repository");
+const { prisma } = require("../../config/database");
 const ApiError = require("../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../constants");
 const { uploadBuffer, deleteImage } = require("../../utils/cloudinaryBuffer.util");
@@ -296,8 +298,18 @@ async function getTopPerforming(bannerType, limit) {
   }));
 }
 
-async function getActiveBanners(query) {
-  return repository.listActiveBanners(query);
+// A banner that promotes a coupon ("coupon:CODE") is hidden once that coupon stops working.
+async function getActiveBanners(query, userId) {
+  const rj = await prisma.rJ.findUnique({ where: { userId: BigInt(userId) }, select: { id: true } });
+  const banners = await repository.listActiveBanners({ ...query, viewer: rj ? "rjs" : "users" });
+  if (!banners.some((b) => b.deepLink?.startsWith("coupon:"))) return banners;
+
+  const live = new Set(
+    (await offersRepository.listLiveOffers())
+      .filter((o) => !o.maxRedemptions || o.redemptionsCount < o.maxRedemptions)
+      .map((o) => o.couponCode)
+  );
+  return banners.filter((b) => !b.deepLink?.startsWith("coupon:") || live.has(b.deepLink.slice(7)));
 }
 
 async function trackImpression(publicId) {

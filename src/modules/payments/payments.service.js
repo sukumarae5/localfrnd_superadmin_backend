@@ -1,7 +1,31 @@
 const ApiError = require("../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../constants");
 
+const { prisma } = require("../../config/database");
 const repo = require("./payments.repository");
+
+// Adds the coupon used on each payment, for the admin screens.
+async function withCoupons(payments) {
+  const ids = payments.map((p) => p.offerId).filter(Boolean);
+  if (!ids.length) return payments;
+  const offers = await prisma.offer.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, name: true, couponCode: true },
+  });
+  const byId = new Map(offers.map((o) => [String(o.id), o]));
+  return payments.map((p) => {
+    const offer = byId.get(String(p.offerId));
+    if (!offer) return p;
+    const coupon = {
+      code: offer.couponCode,
+      offerName: offer.name,
+      originalAmount: Number(p.baseAmount),
+      discount: Number(p.offerDiscount),
+      bonusCoins: p.offerBonusCoins,
+    };
+    return { ...p, coupon };
+  });
+}
 
 function serializePayment(item) {
   return {
@@ -18,6 +42,7 @@ function serializePayment(item) {
     baseAmount: Number(item.baseAmount),
     gstAmount: Number(item.gstAmount),
     totalAmount: Number(item.totalAmount),
+    coupon: item.coupon || null,
     currency: item.currency,
 
     status: item.status,
@@ -90,7 +115,7 @@ async function listPayments(query) {
   });
 
   return {
-    payments: payments.map(serializePayment),
+    payments: (await withCoupons(payments)).map(serializePayment),
     pagination: {
       page,
       limit,
@@ -107,7 +132,7 @@ async function getPaymentByIdOrCode(idOrCode) {
     throw new ApiError(HTTP_STATUS.NOT_FOUND, "Payment not found");
   }
 
-  return serializePayment(payment);
+  return serializePayment((await withCoupons([payment]))[0]);
 }
 
 async function getDashboard() {

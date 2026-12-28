@@ -49,6 +49,30 @@ function getPaymentMethod(method) {
 // --------------------------------------------------
 // INITIATE RECHARGE PLAN PURCHASE
 // --------------------------------------------------
+// Price preview for the app's checkout sheet. Creates nothing.
+async function quotePlanPurchase(userId, publicId, couponCode) {
+  const plan = await prisma.subscriptionPlan.findFirst({
+    where: { publicId, isDeleted: false, isActive: true, isDraft: false },
+  });
+  if (!plan) throw new ApiError(404, "Plan not found or unavailable");
+
+  const price = Number(plan.priceAfterDiscount);
+  const coins = Number(plan.baseCoins) + Number(plan.bonusCoins);
+  const coupon = couponCode
+    ? await applyCoupon({ code: couponCode, userId, plan, price, coins })
+    : null;
+
+  return {
+    price,
+    coins,
+    discount: coupon?.discount || 0,
+    bonusCoins: coupon?.bonusCoins || 0,
+    payable: coupon ? coupon.finalPrice : price,
+    totalCoins: coins + (coupon?.bonusCoins || 0),
+    couponCode: coupon?.offer.couponCode || null,
+  };
+}
+
 async function initiatePlanPurchase(userId, publicId, couponCode) {
   const plan = await prisma.subscriptionPlan.findFirst({
     where: {
@@ -473,6 +497,7 @@ async function verifyPlanPurchase(userId, body) {
 }
 
 module.exports = {
+  quotePlanPurchase,
   initiatePlanPurchase,
   verifyPlanPurchase,
   fulfilPlanPayment,
