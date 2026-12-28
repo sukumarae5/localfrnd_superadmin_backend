@@ -83,13 +83,13 @@ async function getBlockedUsers(userId) {
       blockerId: BigInt(userId),
     },
     include: {
-      blocked: {
+      blockedUser: {
         select: {
           id: true,
           publicId: true,
           displayCode: true,
           fullName: true,
-          avatar: true,
+          avatarUrl: true,
         },
       },
     },

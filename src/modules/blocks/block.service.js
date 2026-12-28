@@ -93,11 +93,11 @@ async function listBlockedUsers(userId) {
   const rows = await repository.getBlockedUsers(userId);
 
   return rows.map((row) => ({
-    userId: row.blocked.id.toString(),
-    publicId: row.blocked.publicId,
-    displayCode: row.blocked.displayCode,
-    fullName: row.blocked.fullName,
-    avatar: row.blocked.avatar,
+    userId: row.blockedUser.id.toString(),
+    publicId: row.blockedUser.publicId,
+    displayCode: row.blockedUser.displayCode,
+    fullName: row.blockedUser.fullName,
+    avatar: row.blockedUser.avatarUrl,
     blockedAt: row.createdAt,
   }));
 }

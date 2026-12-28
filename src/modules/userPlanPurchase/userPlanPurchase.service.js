@@ -52,7 +52,7 @@ function getPaymentMethod(method) {
 // Price preview for the app's checkout sheet. Creates nothing.
 async function quotePlanPurchase(userId, publicId, couponCode) {
   const plan = await prisma.subscriptionPlan.findFirst({
-    where: { publicId, isDeleted: false, isActive: true, isDraft: false },
+    where: { publicId, deletedAt: null, isActive: true, isDraft: false },
   });
   if (!plan) throw new ApiError(404, "Plan not found or unavailable");
 
