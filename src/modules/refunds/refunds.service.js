@@ -2,6 +2,7 @@ const ApiError = require("../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../constants");
 
 const repo = require("./refunds.repository");
+const reversal = require("./refunds.approve");
 
 function serializeRefund(item) {
   return {
@@ -106,17 +107,7 @@ async function requestRefund(data, requestedById) {
 }
 
 async function approveRefund(id, data, resolvedById) {
-  try {
-    const updated = await repo.approve(id, {
-      approvedAmount: data.approvedAmount,
-      resolutionNote: data.resolutionNote,
-      resolvedById,
-    });
-
-    return serializeRefund(updated);
-  } catch (error) {
-    mapKnownErrors(error);
-  }
+  return serializeRefund(await reversal.approveRefund(id, data, resolvedById));
 }
 
 async function rejectRefund(id, data, resolvedById) {

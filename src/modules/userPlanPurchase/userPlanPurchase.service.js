@@ -9,6 +9,7 @@ const paymentGatewayRepo = require("../paymentGateway/paymentGateway.repository"
 const { decryptSecret } = require("../../utils/secretCipher.util");
 const razorpayClient = require("../../utils/razorpayClient.util");
 const paymentsService = require("../payments/payments.service");
+const { applyCoupon, redeemCoupon } = require("./coupon");
 
 // --------------------------------------------------
 // GET RAZORPAY CREDENTIALS
@@ -48,7 +49,7 @@ function getPaymentMethod(method) {
 // --------------------------------------------------
 // INITIATE RECHARGE PLAN PURCHASE
 // --------------------------------------------------
-async function initiatePlanPurchase(userId, publicId) {
+async function initiatePlanPurchase(userId, publicId, couponCode) {
   const plan = await prisma.subscriptionPlan.findFirst({
     where: {
       publicId,
@@ -76,10 +77,16 @@ async function initiatePlanPurchase(userId, publicId) {
     );
   }
 
+  const planCoins = Number(plan.baseCoins) + Number(plan.bonusCoins);
+  const coupon = couponCode
+    ? await applyCoupon({ code: couponCode, userId, plan, price, coins: planCoins })
+    : null;
+  const payable = coupon ? coupon.finalPrice : price;
+
   const order = await razorpayClient.createOrder({
     keyId,
     keySecret,
-    amountInPaise: Math.round(price * 100),
+    amountInPaise: Math.round(payable * 100),
     currency: "INR",
     receipt: `rp-${String(userId)}-${Date.now()}`.slice(0, 40),
     notes: {
@@ -95,10 +102,17 @@ async function initiatePlanPurchase(userId, publicId) {
     orderId: order.id,
     baseAmount: price,
     gstAmount: 0,
-    totalAmount: price,
+    totalAmount: payable,
     currency: "INR",
     rechargePlanId: plan.id,
   });
+
+  if (coupon) {
+    await prisma.payment.update({
+      where: { id: BigInt(payment.id) },
+      data: { offerId: coupon.offer.id, offerBonusCoins: coupon.bonusCoins, offerDiscount: coupon.discount },
+    });
+  }
 
   const baseCoins = Number(plan.baseCoins);
   const bonusCoins = Number(plan.bonusCoins);
@@ -110,14 +124,20 @@ async function initiatePlanPurchase(userId, publicId) {
     razorpayKeyId: keyId,
     amount: order.amount,
     currency: order.currency,
+    coupon: coupon && {
+      code: coupon.offer.couponCode,
+      originalPrice: price,
+      discount: coupon.discount,
+      bonusCoins: coupon.bonusCoins,
+    },
 
     plan: {
       publicId: plan.publicId,
       displayName: plan.displayName,
       baseCoins,
       bonusCoins,
-      totalCoins,
-      price,
+      totalCoins: totalCoins + (coupon?.bonusCoins || 0),
+      price: payable,
     },
   };
 }
@@ -259,7 +279,7 @@ async function fulfilPlanPayment(paymentRecord, paymentEntity) {
     }
 
     // Calculate coins
-    const coins = Number(plan.baseCoins) + Number(plan.bonusCoins);
+    let coins = Number(plan.baseCoins) + Number(plan.bonusCoins);
 
     if (!Number.isSafeInteger(coins) || coins <= 0) {
       throw new ApiError(
@@ -268,7 +288,6 @@ async function fulfilPlanPayment(paymentRecord, paymentEntity) {
       );
     }
 
-    const coinsToCredit = BigInt(coins);
 
     // Deactivate previous current subscription
     await tx.userSubscription.updateMany({
@@ -298,6 +317,9 @@ async function fulfilPlanPayment(paymentRecord, paymentEntity) {
     });
 
     // Update user's current subscription
+    coins = await redeemCoupon(tx, current, coins, subscription.id);
+    const coinsToCredit = BigInt(coins);
+
     await tx.user.update({
       where: {
         id: current.userId,

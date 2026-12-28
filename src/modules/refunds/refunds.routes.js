@@ -9,7 +9,7 @@ const { ADMIN_ROLES } = require("../../constants");
 const {
   listRefundsSchema,
   createRefundSchema,
-  resolveRefundSchema,
+  resolveRefundSchema, approveRefundSchema,
 } = require("./refunds.validation");
 
 const router = express.Router();
@@ -30,7 +30,7 @@ router.post(
 router.patch(
   "/:id/approve",
   requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
-  validate(resolveRefundSchema),
+  validate(approveRefundSchema),
   controller.approve
 );
 

@@ -4,7 +4,7 @@ const service = require("./userPlanPurchase.service");
 
 async function initiate(req, res, next) {
   try {
-    const result = await service.initiatePlanPurchase(req.user.id, req.body.publicId);
+    const result = await service.initiatePlanPurchase(req.user.id, req.body.publicId, req.body.couponCode);
     res.status(HTTP_STATUS.CREATED).json(new ApiResponse(HTTP_STATUS.CREATED, result, "Razorpay order created"));
   } catch (error) { next(error); }
 }
