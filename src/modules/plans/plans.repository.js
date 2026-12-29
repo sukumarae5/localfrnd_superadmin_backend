@@ -262,11 +262,12 @@ function getPlanPerformance(planId) {
 
 // ---- Purchases / subscriptions ----
 
-function listSubscriptions({ userId, planId, isCurrent, page, limit }) {
+function listSubscriptions({ userId, planId, planType, isCurrent, page, limit }) {
   const where = {
     ...(userId ? { userId: BigInt(userId) } : {}),
     ...(planId ? { planId: Number(planId) } : {}),
     ...(isCurrent !== undefined ? { isCurrent } : {}),
+    ...(planType ? { plan: { planType } } : {}),
   };
   const skip = (page - 1) * limit;
 

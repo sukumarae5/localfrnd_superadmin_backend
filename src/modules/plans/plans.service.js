@@ -499,6 +499,7 @@ async function listSubscriptions(query) {
   const [subs, total] = await repo.listSubscriptions({
     userId: query.userId,
     planId: query.planId,
+    planType: query.planType,
     isCurrent: query.isCurrent === undefined ? undefined : query.isCurrent === "true" || query.isCurrent === true,
     page,
     limit,

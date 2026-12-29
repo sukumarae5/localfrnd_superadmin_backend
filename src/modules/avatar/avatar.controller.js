@@ -30,4 +30,13 @@ async function remove(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { list, getOne, create, update, remove };
+async function stats(req, res, next) {
+  try { res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, await service.getStats())); }
+  catch (err) { next(err); }
+}
+async function users(req, res, next) {
+  try { res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, await service.listAvatarUsers(req.params.id))); }
+  catch (err) { next(err); }
+}
+
+module.exports = { stats, users, list, getOne, create, update, remove };

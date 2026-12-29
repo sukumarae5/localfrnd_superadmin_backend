@@ -156,6 +156,7 @@ router.use("/admin/calls", adminCallsRouter);
 router.use("/admin/call-monitor", callMonitorRoutes);
 router.use("/admin/dashboard", adminDashboardRoutes);
 router.use("/admin/alerts", adminAlertsRoutes);
+router.use("/admin/social", require("../modules/adminSocial/adminSocial.routes"));
 router.use("/user/friends", userFriendsRouter);
 router.use("/user/notifications", userNotificationsRouter);
 router.use("/user/chat", userChatRouter);

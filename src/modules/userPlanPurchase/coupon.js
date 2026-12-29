@@ -66,6 +66,7 @@ async function redeemCoupon(tx, payment, planCoins, subscriptionId) {
   }
 
   const bonus = payment.offerBonusCoins;
+  await tx.userSubscription.update({ where: { id: subscriptionId }, data: { offerId: offer.id, couponCode: offer.couponCode } });
   await tx.offerRedemption.create({
     data: {
       offerId: offer.id,

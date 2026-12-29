@@ -11,6 +11,8 @@ const router = express.Router();
 router.use(authenticate);
 
 router.get("/", validate(listAvatarsQuerySchema, "query"), controller.list);
+router.get("/stats", controller.stats);
+router.get("/:id/users", requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN), controller.users);
 router.get("/:id", controller.getOne);
 
 router.post(
@@ -27,6 +29,6 @@ router.put(
   validate(updateAvatarSchema),
   controller.update
 );
-router.delete("/:id", requireRole(ADMIN_ROLES.SUPER_ADMIN), controller.remove);
+router.delete("/:id", requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN), controller.remove);
 
 module.exports = router;

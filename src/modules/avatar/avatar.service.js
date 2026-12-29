@@ -90,6 +90,8 @@ async function updateAvatar(id, { name, gender, sortOrder, isActive }, file, upd
   const updated = await repo.update(id, data);
 
   if (file) {
+    // Users hold a copy of the URL, so move them to the new image before the old one goes.
+    await repo.refreshUserAvatarUrl(id, updated.imageUrl);
     await cloudinaryBuffer.deleteImage(existing.cloudinaryPublicId);
   }
 
@@ -110,4 +112,41 @@ async function deleteAvatar(id) {
   return { id: Number(id), deleted: true, usersStillUsingIt: usageCount };
 }
 
-module.exports = { listAvatars, getAvatarById, createAvatar, updateAvatar, deleteAvatar };
+// Every avatar with its usage, in three queries however many users there are.
+async function getStats() {
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const [avatars, groups] = await Promise.all([repo.listAll(), repo.groupUsage(since)]);
+  const [all, recent] = groups;
+
+  const totals = { users: 0, appAvatar: 0, customPhoto: 0, noPicture: 0, onRemovedAvatar: 0 };
+  const usage = new Map();
+  for (const g of all) {
+    const count = g._count._all;
+    totals.users += count;
+    if (g.isCustomAvatar) totals.customPhoto += count;
+    else if (g.avatarId === null) totals.noPicture += count;
+    else {
+      totals.appAvatar += count;
+      usage.set(g.avatarId, count);
+    }
+  }
+  const newUsage = new Map(recent.map((g) => [g.avatarId, g._count._all]));
+  const live = new Set(avatars.map((a) => a.id));
+  usage.forEach((count, id) => { if (!live.has(id)) totals.onRemovedAvatar += count; });
+
+  return {
+    totals,
+    avatars: avatars.map((a) => ({
+      ...serializeAvatar(a),
+      users: usage.get(a.id) || 0,
+      newUsers30d: newUsage.get(a.id) || 0,
+    })),
+  };
+}
+
+async function listAvatarUsers(id) {
+  const users = await repo.listUsers(id);
+  return users.map((u) => ({ ...u, id: u.id.toString() }));
+}
+
+module.exports = { getStats, listAvatarUsers, listAvatars, getAvatarById, createAvatar, updateAvatar, deleteAvatar };

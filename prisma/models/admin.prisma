@@ -196,3 +196,14 @@ model AdminNotification {
   @@index([adminId, isRead])
   @@map("admin_notifications")
 }
+
+model AdminChatAudit {
+  id             BigInt   @id @default(autoincrement())
+  adminId        BigInt   @map("admin_id")
+  conversationId BigInt   @map("conversation_id")
+  reason         String   @db.VarChar(300)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([conversationId])
+  @@map("admin_chat_audits")
+}

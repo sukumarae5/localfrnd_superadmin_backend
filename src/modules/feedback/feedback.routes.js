@@ -13,6 +13,15 @@ router.use(authenticate);
 router.get("/", validate(listFeedbackQuerySchema, "query"), controller.list);
 router.get("/:id", controller.getOne);
 
+const thread = require("./feedback.thread");
+router.get("/:id/messages", thread.getThread);
+router.post(
+  "/:id/messages",
+  requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN, ADMIN_ROLES.SUPPORT),
+  validate(thread.replySchema),
+  thread.replyAsSupport
+);
+
 // Admin-only testing/seeding create. The REAL mobile-app submission is
 // POST /api/user/feedback (feedback.user.routes.js, authenticateUser,
 // userId taken from the token) — deliberately a different path so the two

@@ -113,6 +113,7 @@ function serializeUser(user) {
     city: user.city,
     locality: user.locality,
     avatarUrl: user.avatarUrl,
+    isCustomAvatar: user.isCustomAvatar,
     bio: user.bio,
     status: user.status,
     verificationStatus: user.verificationStatus,
