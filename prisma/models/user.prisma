@@ -104,6 +104,7 @@ model User {
   @@index([verificationStatus])
   @@index([currentSubscriptionId])
   @@index([registeredAt])
+  @@index([avatarId])
   @@map("users")
 }
 
@@ -298,6 +299,7 @@ model UserFeedback {
   createdAt      DateTime         @default(now()) @map("created_at")
   updatedAt      DateTime         @updatedAt @map("updated_at")
 
+  messages   FeedbackMessage[]
   user       User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   assignedTo Admin? @relation(fields: [assignedToId], references: [id])
 
@@ -327,4 +329,16 @@ model UserAppeal {
   @@index([status])
   @@index([statusHistoryId])
   @@map("user_appeals")
+}
+
+model FeedbackMessage {
+  id         BigInt       @id @default(autoincrement())
+  feedbackId BigInt       @map("feedback_id")
+  adminId    BigInt?      @map("admin_id")
+  body       String       @db.VarChar(1000)
+  createdAt  DateTime     @default(now()) @map("created_at")
+  feedback   UserFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+
+  @@index([feedbackId])
+  @@map("feedback_messages")
 }

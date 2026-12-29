@@ -18,4 +18,10 @@ router.use(authenticateUser);
 // POST /api/user/feedback — userId always taken from the token, never the body
 router.post("/", validate(createMyFeedbackSchema), controller.createMine);
 
+const thread = require("./feedback.thread");
+
+router.get("/", thread.listMine);
+router.get("/:id", thread.getMine);
+router.post("/:id/messages", validate(thread.replySchema), thread.replyMine);
+
 module.exports = router;

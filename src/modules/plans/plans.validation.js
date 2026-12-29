@@ -93,6 +93,7 @@ const assignSubscriptionSchema = Joi.object({
 });
 
 const listSubscriptionsQuerySchema = Joi.object({
+  planType: Joi.string().valid("premium").optional(),
   page: Joi.number().integer().min(1).optional(),
   limit: Joi.number().integer().min(1).max(100).optional(),
   userId: Joi.number().integer().positive().optional(),

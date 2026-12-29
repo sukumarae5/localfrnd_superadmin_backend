@@ -20,6 +20,7 @@ const offerListSelect = {
   description: true,
   applicableToAll: true,
   applicablePlanIds: true,
+  maxRedemptions: true,
   viewsCount: true,
   clicksCount: true,
   bonusCoinsIssued: true,

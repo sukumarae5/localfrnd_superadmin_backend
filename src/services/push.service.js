@@ -26,10 +26,9 @@ async function findTokens(audience) {
   return rows.map((r) => r.token);
 }
 
-async function sendToAudience(audience, title, body) {
+async function sendToTokens(tokens, title, body) {
   const fcm = getMessaging();
   if (!fcm) return;
-  const tokens = await findTokens(audience);
   let sent = 0;
   for (let i = 0; i < tokens.length; i += 500) { // Firebase limit per call
     const batch = tokens.slice(i, i + 500);
@@ -41,4 +40,14 @@ async function sendToAudience(audience, title, body) {
   console.log(`Push sent to ${sent} of ${tokens.length} devices`);
 }
 
-module.exports = { isPushEnabled: () => Boolean(getMessaging()), sendToAudience };
+async function sendToAudience(audience, title, body) {
+  if (getMessaging()) await sendToTokens(await findTokens(audience), title, body);
+}
+
+async function sendToUser(userId, title, body) {
+  if (!getMessaging()) return;
+  const rows = await prisma.deviceToken.findMany({ where: { userId }, select: { token: true } });
+  await sendToTokens(rows.map((r) => r.token), title, body);
+}
+
+module.exports = { isPushEnabled: () => Boolean(getMessaging()), sendToAudience, sendToUser };

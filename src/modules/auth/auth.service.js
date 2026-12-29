@@ -17,6 +17,7 @@ function serializeAdmin(admin) {
     fullName: admin.fullName,
     email: admin.email,
     role: admin.role?.displayName || null,
+    roleCode: admin.role?.code || null,
     avatarUrl: admin.avatarUrl,
   };
 }
