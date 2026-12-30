@@ -300,8 +300,8 @@ model UserFeedback {
   updatedAt      DateTime         @updatedAt @map("updated_at")
 
   messages   FeedbackMessage[]
-  user       User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  assignedTo Admin? @relation(fields: [assignedToId], references: [id])
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedTo Admin?            @relation(fields: [assignedToId], references: [id])
 
   @@index([status])
   @@index([type])

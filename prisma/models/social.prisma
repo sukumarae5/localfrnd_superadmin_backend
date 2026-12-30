@@ -173,7 +173,7 @@ model UserNotification {
   createdAt  DateTime         @default(now()) @map("created_at")
 
   sender   User? @relation("SocialNotificationSender", fields: [senderId], references: [id], onDelete: Cascade)
-  receiver User @relation("SocialNotificationReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  receiver User  @relation("SocialNotificationReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
 
   @@index([receiverId, isRead, createdAt])
   @@index([senderId, receiverId, type, createdAt])

@@ -124,7 +124,12 @@ async function getDetail(publicId) {
   const account = await repo.findByPublicId(publicId);
   if (!account) throw new ApiError(HTTP_STATUS.NOT_FOUND, "Bank account not found");
 
-  const duplicates = await repo.findDuplicatesByAccountNumber(account.accountNumber, account.id);
+const duplicates = account.accountNumber
+  ? await repo.findDuplicatesByAccountNumber(
+      account.accountNumber,
+      account.id
+    )
+  : [];
   return serializeDetail(account, duplicates);
 }
 
@@ -166,10 +171,50 @@ async function retryPennyDrop(id, adminId) {
 
 // ---- RJ-facing (mobile app) ----
 
+
 async function createMine(rjId, body) {
+  const isUpi = Boolean(body.upiId?.trim());
+
+  if (isUpi) {
+    if (!/^[^\s@]+@[^\s@]+$/.test(body.upiId.trim())) {
+      throw new ApiError(
+        HTTP_STATUS.BAD_REQUEST,
+        "Please enter a valid UPI ID"
+      );
+    }
+  } else {
+    if (
+      !body.accountNumber ||
+      !body.ifscCode ||
+      !body.accountHolderName ||
+      !body.accountType
+    ) {
+      throw new ApiError(
+        HTTP_STATUS.BAD_REQUEST,
+        "Please provide all required bank account details"
+      );
+    }
+
+    if (!/^[0-9]{6,30}$/.test(body.accountNumber)) {
+      throw new ApiError(
+        HTTP_STATUS.BAD_REQUEST,
+        "Please enter a valid account number"
+      );
+    }
+
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(body.ifscCode.toUpperCase())) {
+      throw new ApiError(
+        HTTP_STATUS.BAD_REQUEST,
+        "Please enter a valid IFSC code"
+      );
+    }
+  }
+
   const account = await repo.createForRj(rjId, body);
+
   return serializeMine(account);
 }
+
 
 async function listMine(rjId) {
   const accounts = await repo.listForRj(rjId);
