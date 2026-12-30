@@ -201,26 +201,60 @@ async function retryPennyDrop(publicId, adminId) {
 // here is filtered by rjId so an RJ can never see or touch another RJ's
 // bank details, even if she guesses a publicId.
 
+
 async function createForRj(rjId, data) {
   return prisma.$transaction(async (tx) => {
-    const existingCount = await tx.rJBankAccount.count({ where: { rjId: BigInt(rjId), deletedAt: null } });
+    const existingCount = await tx.rJBankAccount.count({
+      where: {
+        rjId: BigInt(rjId),
+        deletedAt: null,
+      },
+    });
+
+    const isUpi = Boolean(data.upiId?.trim());
+
+    // Construct only the fields relevant to the selected account type.
+    const accountData = isUpi
+      ? {
+          upiId: data.upiId.trim(),
+          accountNumber: null,
+          ifscCode: null,
+          bankName: null,
+          accountType: null,
+          accountHolderName: null,
+        }
+      : {
+          upiId: data.upiId?.trim() || null,
+          accountNumber: data.accountNumber,
+          ifscCode: data.ifscCode?.toUpperCase(),
+          bankName: data.bankName?.trim() || null,
+          accountType: data.accountType,
+          accountHolderName: data.accountHolderName?.trim(),
+        };
 
     const created = await tx.rJBankAccount.create({
       data: {
-        ...data,
+        ...accountData,
         rjId: BigInt(rjId),
-        status: "pending", // she can never self-verify
-        isPrimary: existingCount === 0, // her first account becomes primary automatically
+        status: "pending",
+        isPrimary: existingCount === 0,
       },
     });
 
     await tx.rJBankAccountVerificationLog.create({
-      data: { bankAccountId: created.id, action: "submitted", note: "Submitted by RJ" },
+      data: {
+        bankAccountId: created.id,
+        action: "submitted",
+        note: isUpi
+          ? "UPI account submitted by RJ"
+          : "Bank account submitted by RJ",
+      },
     });
 
     return created;
   });
 }
+
 
 function listForRj(rjId) {
   return prisma.rJBankAccount.findMany({

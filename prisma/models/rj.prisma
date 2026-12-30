@@ -84,13 +84,13 @@ model RJ {
   adminNotes         RJAdminNote[]
   interests          RJInterest[]
   friendCallSessions FriendCallSession[]
+  panKyc             RJPanKyc?
 
   @@index([status])
   @@index([status, availableCallType])
   @@index([verificationStatus])
   @@index([tier])
   @@map("rjs")
-  panKyc RJPanKyc?
 }
 
 model RJStatusHistory {
@@ -517,7 +517,7 @@ model RJBankAccount {
 
   bankName          String? @map("bank_name") @db.VarChar(100)
   accountType       String? @map("account_type") @db.VarChar(20) // savings | current
-  accountNumber     String  @map("account_number") @db.VarChar(30) // store full; mask only in API responses
+  accountNumber     String? @map("account_number") @db.VarChar(30) // store full; mask only in API responses
   ifscCode          String? @map("ifsc_code") @db.VarChar(15)
   upiId             String? @map("upi_id") @db.VarChar(150)
   accountHolderName String? @map("account_holder_name") @db.VarChar(100)
