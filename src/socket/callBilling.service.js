@@ -8,59 +8,53 @@ const {
 
 const activeTimers = new Map();
 
-async function billOneTick(io, session) {
-  const {
-    userId,
-    rjId,
-    coinRatePerMinute,
-    rjEarnRatePerMinute,
-    id: sessionId,
-    publicId,
-  } = session;
+// Errors that mean the caller can't pay: the call ends immediately.
+const CANNOT_PAY = ["INSUFFICIENT_COINS", "WALLET_FROZEN", "WALLET_NOT_FOUND"];
+// Anything else (e.g. a database blip) charges nothing and is retried next
+// minute; after this many failures in a row the call is ended.
+const MAX_CONSECUTIVE_FAILURES = 3;
 
-  let updatedWallet;
+async function billOneTick(io, session, state) {
+  const { userId, rjId, id: sessionId, publicId } = session;
+
+  let charge;
 
   try {
-    updatedWallet = await repo.debitCallCoins({
-      userId,
-      rate: coinRatePerMinute,
-      sessionPublicId: publicId,
-    });
+    charge = await repo.chargeCallMinute(sessionId);
+    state.failures = 0;
   } catch (err) {
-    stopBilling(publicId);
+    const cannotPay = CANNOT_PAY.includes(err.message);
+    if (!cannotPay) {
+      state.failures += 1;
+      console.error(`Call charge failed for session ${publicId}:`, err.message);
+      if (state.failures < MAX_CONSECUTIVE_FAILURES) return;
+    }
 
     const callsService = require("../modules/calls/calls.service");
-
     await callsService.endCall(
       publicId,
       "system",
-      END_REASONS.INSUFFICIENT_COINS
+      cannotPay ? END_REASONS.INSUFFICIENT_COINS : END_REASONS.BILLING_ERROR
     );
-
     return;
   }
 
-  const updatedRJWallet = await repo.creditRJRingEarning({
-    rjId,
-    rings: rjEarnRatePerMinute,
-    sessionId,
-  });
-
-  await repo.incrementSessionTotals(sessionId, {
-    coinsSpentDelta: coinRatePerMinute,
-    earningsAmountDelta: rjEarnRatePerMinute,
-  });
+  // The call ended some other way — stop the timer.
+  if (!charge) {
+    stopBilling(publicId);
+    return;
+  }
 
   io.to(`user:${userId}`).emit("call:billing-tick", {
     sessionPublicId: publicId,
-    coinsDeducted: coinRatePerMinute,
-    coinsRemaining: updatedWallet.coins.toString(),
+    coinsDeducted: charge.coins,
+    coinsRemaining: charge.userWallet.coins.toString(),
   });
 
   io.to(`rj:${rjId}`).emit("call:billing-tick", {
     sessionPublicId: publicId,
-    ringsCredited: rjEarnRatePerMinute,
-    ringsBalance: updatedRJWallet.ringsBalance.toString(),
+    ringsCredited: charge.rings,
+    ringsBalance: charge.rjWallet.ringsBalance.toString(),
   });
 }
 
@@ -87,6 +81,7 @@ function startBilling(io, session) {
     initialTimer: null,
     intervalTimer: null,
     inFlight: false,
+    failures: 0,
   };
 
   activeTimers.set(session.publicId, state);
@@ -98,7 +93,7 @@ function startBilling(io, session) {
     state.inFlight = true;
 
     try {
-      await billOneTick(io, session);
+      await billOneTick(io, session, state);
     } catch (err) {
       console.error(
         `Call billing tick failed for session ${session.publicId}:`,

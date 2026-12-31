@@ -187,6 +187,15 @@ async function updateStatus(id, data) {
   });
 }
 
+// Does nothing if the payment has already succeeded or been refunded.
+async function updateIfUnsettled(id, data) {
+  await prisma.payment.updateMany({
+    where: { id: BigInt(id), status: { notIn: ["success", "refunded"] } },
+    data,
+  });
+  return prisma.payment.findUnique({ where: { id: BigInt(id) }, include: detailInclude });
+}
+
 async function findById(id) {
   return prisma.payment.findUnique({ where: { id: BigInt(id) } });
 }
@@ -204,4 +213,5 @@ module.exports = {
   getRevenueByType,
   create,
   updateStatus,
+  updateIfUnsettled,
 };

@@ -1,8 +1,9 @@
 const express = require("express");
 const controller = require("./banners.controller");
 const validate = require("../../middleware/validation.middleware");
-const { authenticate } = require("../../middleware/auth.middleware");
+const { authenticate, requireRole } = require("../../middleware/auth.middleware");
 const uploadMemory = require("../../middleware/avatarUpload.middleware");
+const { ADMIN_ROLES } = require("../../constants");
 const {
   createBannerSchema,
   updateBannerSchema,
@@ -20,6 +21,8 @@ const {
 const router = express.Router();
 
 router.use(authenticate);
+// Support can view banners but not change them.
+const canManage = requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN);
 
 // ---- Stats / dashboard cards (must come before "/:publicId") ----
 router.get("/stats/summary", validate(statsQuerySchema, "query"), controller.getSummary);
@@ -31,12 +34,11 @@ router.get(
 router.get("/stats/top-performing", validate(statsQuerySchema, "query"), controller.getTopPerforming);
 
 // ---- Bulk actions ----
-router.post("/bulk-status", validate(bulkStatusSchema, "body"), controller.bulkChangeStatus);
-router.post("/bulk-delete", validate(bulkDeleteSchema, "body"), controller.bulkDelete);
+router.post("/bulk-status", canManage, validate(bulkStatusSchema, "body"), controller.bulkChangeStatus);
+router.post("/bulk-delete", canManage, validate(bulkDeleteSchema, "body"), controller.bulkDelete);
 
 // ---- CRUD ----
-router.post(
-  "/",
+router.post("/", canManage,
   uploadMemory.single("image"),
   validate(createBannerSchema, "body"),
   controller.createBanner
@@ -46,40 +48,35 @@ router.get("/", validate(listBannersQuerySchema, "query"), controller.listBanner
 
 router.get("/:publicId", validate(publicIdParam, "params"), controller.getBanner);
 
-router.put(
-  "/:publicId",
+router.put("/:publicId", canManage,
   validate(publicIdParam, "params"),
   uploadMemory.single("image"),
   validate(updateBannerSchema, "body"),
   controller.updateBanner
 );
 
-router.delete("/:publicId", validate(publicIdParam, "params"), controller.deleteBanner);
+router.delete("/:publicId", canManage, validate(publicIdParam, "params"), controller.deleteBanner);
 
 // ---- Lifecycle actions ----
-router.patch(
-  "/:publicId/status",
+router.patch("/:publicId/status", canManage,
   validate(publicIdParam, "params"),
   validate(changeStatusSchema, "body"),
   controller.changeStatus
 );
 
-router.patch(
-  "/:publicId/priority",
+router.patch("/:publicId/priority", canManage,
   validate(publicIdParam, "params"),
   validate(changePrioritySchema, "body"),
   controller.changePriority
 );
 
-router.patch(
-  "/:publicId/schedule",
+router.patch("/:publicId/schedule", canManage,
   validate(publicIdParam, "params"),
   validate(scheduleSchema, "body"),
   controller.scheduleBanner
 );
 
-router.post(
-  "/:publicId/approve-assets",
+router.post("/:publicId/approve-assets", canManage,
   validate(publicIdParam, "params"),
   validate(approveAssetsSchema, "body"),
   controller.approveAssets

@@ -10,6 +10,7 @@
 // need genuinely different credential shapes.
 
 const axios = require("axios");
+const ApiError = require("./apiError.util");
 
 const RAZORPAY_API_BASE = "https://api.razorpay.com/v1";
 
@@ -20,19 +21,26 @@ the *100 conversion, this util does not do it implicitly to avoid
 silent double-conversion bugs.
 */
 async function createOrder({ keyId, keySecret, amountInPaise, currency, receipt, notes }) {
-  const response = await axios.post(
-    `${RAZORPAY_API_BASE}/orders`,
-    {
-      amount: amountInPaise,
-      currency: currency || "INR",
-      receipt,
-      notes: notes || {},
-    },
-    {
-      auth: { username: keyId, password: keySecret },
-      headers: { "Content-Type": "application/json" },
-    }
-  );
+  let response;
+  try {
+    response = await axios.post(
+      `${RAZORPAY_API_BASE}/orders`,
+      {
+        amount: amountInPaise,
+        currency: currency || "INR",
+        receipt,
+        notes: notes || {},
+      },
+      {
+        auth: { username: keyId, password: keySecret },
+        headers: { "Content-Type": "application/json" },
+      }
+    );
+  } catch (error) {
+    // The axios error object carries the key secret; never let it reach a log.
+    console.error("Razorpay order creation failed:", error.response?.data?.error?.description || error.message);
+    throw new ApiError(502, "Could not start the payment. Please try again shortly.");
+  }
 
   return response.data; // { id, entity, amount, amount_paid, amount_due, currency, receipt, status, attempts, notes, created_at }
 }

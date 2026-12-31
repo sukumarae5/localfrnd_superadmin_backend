@@ -186,18 +186,25 @@ async function fulfilPlanPayment(paymentRecord, paymentEntity) {
   const { keyId, keySecret } = await credentials();
 
   // Fetch payment details directly from Razorpay
-  const gatewayResponse = await axios.get(
-    `https://api.razorpay.com/v1/payments/${encodeURIComponent(
-      paymentEntity.id
-    )}`,
-    {
-      auth: {
-        username: keyId,
-        password: keySecret,
-      },
-      timeout: 15000,
-    }
-  );
+  let gatewayResponse;
+  try {
+    gatewayResponse = await axios.get(
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(
+        paymentEntity.id
+      )}`,
+      {
+        auth: {
+          username: keyId,
+          password: keySecret,
+        },
+        timeout: 15000,
+      }
+    );
+  } catch (error) {
+    // The axios error object carries the key secret; never let it reach a log.
+    console.error("Razorpay payment lookup failed:", error.response?.status || error.message);
+    throw new ApiError(502, "Could not confirm the payment with Razorpay. Please try again shortly.");
+  }
 
   const verified = gatewayResponse.data;
 
@@ -245,7 +252,9 @@ async function fulfilPlanPayment(paymentRecord, paymentEntity) {
       };
     }
 
-    if (!["initiated", "authorized"].includes(current.status)) {
+    // "failed" counts as pending: Razorpay lets the customer retry on the same
+    // order, and the lookup above has confirmed this payment was captured.
+    if (!["initiated", "authorized", "failed"].includes(current.status)) {
       throw new ApiError(
         HTTP_STATUS.CONFLICT,
         "Payment is not pending"
@@ -257,7 +266,7 @@ async function fulfilPlanPayment(paymentRecord, paymentEntity) {
       where: {
         id: current.id,
         status: {
-          in: ["initiated", "authorized"],
+          in: ["initiated", "authorized", "failed"],
         },
       },
       data: {
@@ -266,6 +275,8 @@ async function fulfilPlanPayment(paymentRecord, paymentEntity) {
         paymentId: verified.id,
         completedAt: new Date(),
         paymentMethod,
+        failureCode: null,
+        failureReason: null,
       },
     });
 

@@ -1,6 +1,7 @@
 const { HTTP_STATUS } = require("../../constants");
 const ApiResponse = require("../../utils/apiresponse.util");
 const service = require("./calls.service");
+const { END_REASONS } = require("./calls.constants");
 
 // --- RJ side ---
 
@@ -123,7 +124,9 @@ async function rjRejectDirectCall(req, res, next) {
 async function endCall(req, res, next) {
   try {
     const actorType = req.rj ? "rj" : "user";
-    const result = await service.endCall(req.body.sessionPublicId, actorType);
+    const actorId = req.rj ? req.rj.id : req.user.id;
+    const reason = req.rj ? END_REASONS.RJ_HANGUP : END_REASONS.USER_HANGUP;
+    const result = await service.endCall(req.body.sessionPublicId, actorType, reason, actorId);
     res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, result, "Call ended"));
   } catch (err) { next(err); }
 }

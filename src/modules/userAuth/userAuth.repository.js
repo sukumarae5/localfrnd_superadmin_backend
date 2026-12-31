@@ -98,6 +98,17 @@ const createUserSession = async (data) => {
  * already ended, or the client didn't send one) — logout should never fail
  * because of this.
  */
+const findActiveSessionByTokenHash = (refreshTokenHash) => {
+  return prisma.userSession.findFirst({
+    where: { refreshTokenHash, isActive: true, expiresAt: { gt: new Date() } },
+    include: { user: { select: { id: true, status: true, deletedAt: true } } },
+  });
+};
+
+const touchSession = (id) => {
+  return prisma.userSession.update({ where: { id }, data: { lastSeenAt: new Date() } });
+};
+
 const endSessionByTokenHash = (userId, refreshTokenHash) => {
   return prisma.userSession.updateMany({
     where: { userId, refreshTokenHash, isActive: true },
@@ -111,4 +122,6 @@ module.exports = {
   markLogin,
   createUserSession,
   endSessionByTokenHash,
+  findActiveSessionByTokenHash,
+  touchSession,
 };

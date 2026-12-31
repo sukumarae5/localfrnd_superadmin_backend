@@ -17,7 +17,6 @@ const sendOtp = asyncHandler(async (req, res) => {
 
 const verifyOtp = asyncHandler(async (req, res) => {
   const { mobileCountryCode, mobileNumber, otp } = req.body;
-  console.log(mobileCountryCode, mobileNumber, otp)
   const deviceMeta = service.extractDeviceMeta(req);
 
   const { user, isNewUser, accessToken, refreshToken } = await service.verifyOtp(
@@ -49,6 +48,11 @@ const verifyOtp = asyncHandler(async (req, res) => {
   );
 });
 
+const refresh = asyncHandler(async (req, res) => {
+  const result = await service.refresh(req.body.refreshToken);
+  return res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, result, "Token refreshed"));
+});
+
 const logout = asyncHandler(async (req, res) => {
   const { refreshToken } = req.body || {};
   await service.logout(req.user.id, refreshToken);
@@ -58,4 +62,4 @@ const logout = asyncHandler(async (req, res) => {
     .json(new ApiResponse(HTTP_STATUS.OK, { loggedOut: true }, "Logged out successfully"));
 });
 
-module.exports = { sendOtp, verifyOtp, logout };
+module.exports = { sendOtp, verifyOtp, refresh, logout };
