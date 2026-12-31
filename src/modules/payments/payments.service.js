@@ -214,7 +214,9 @@ async function markPaymentResult(id, { status, gatewayRef, paymentId, paymentMet
   if (status === "authorized") data.authorizedAt = new Date();
   if (status === "success" || status === "failed") data.completedAt = new Date();
 
-  const updated = await repo.updateStatus(id, data);
+  const updated = status === "success"
+    ? await repo.updateStatus(id, data)
+    : await repo.updateIfUnsettled(id, data);
   return serializePayment(updated);
 }
 

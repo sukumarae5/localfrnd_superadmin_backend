@@ -2,6 +2,7 @@ const jwtUtil = require("../utils/jwt");
 const ApiError = require("../utils/apiError.util");
 const { HTTP_STATUS } = require("../constants");
 const { prisma } = require("../config/database");
+const { isAccountBlocked } = require("../utils/userStatus.util");
 
 const authenticateUser = async (req, res, next) => {
   try {
@@ -64,11 +65,12 @@ const authenticateUser = async (req, res, next) => {
       select: {
         id: true,
         gender: true,
+        status: true,
         deletedAt: true,
       },
     });
 
-    if (!user || user.deletedAt) {
+    if (!user || user.deletedAt || isAccountBlocked(user)) {
       throw new ApiError(
         HTTP_STATUS.UNAUTHORIZED,
         "User account not found or inactive"

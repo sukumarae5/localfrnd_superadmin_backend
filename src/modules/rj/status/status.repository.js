@@ -243,13 +243,6 @@ function updateRJPresence(rjId, status) {
   });
 }
 
-function endCallSession(callSessionId) {
-  return prisma.rJCallSession.update({
-    where: { id: BigInt(callSessionId) },
-    data: { status: "completed", endedAt: new Date() },
-  });
-}
-
 function logActivity(rjId, eventType, description) {
   return prisma.rJActivityLog.create({
     data: { rjId: BigInt(rjId), eventType, description },
@@ -271,6 +264,5 @@ module.exports = {
   createOfflineLog,
   closeOfflineLog,
   updateRJPresence,
-  endCallSession,
   logActivity,
 };

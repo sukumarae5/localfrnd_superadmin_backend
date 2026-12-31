@@ -600,18 +600,56 @@ async function getActiveCall(actorType, actorId) {
   return serializeSession(session);
 }
 
-async function endCall(sessionPublicId, endedBy, reason = END_REASONS.USER_HANGUP) {
+function stopCallBilling(sessionPublicId) {
+  require("../../socket/callBilling.service").stopBilling(sessionPublicId);
+}
+
+// `actorId` is the RJ id or user id making the request. It is omitted only for
+// internal ("system") ends.
+async function endCall(sessionPublicId, endedBy, reason = END_REASONS.USER_HANGUP, actorId = null) {
   const session = await repo.findSessionByPublicId(sessionPublicId);
   if (!session) throw new ApiError(HTTP_STATUS.NOT_FOUND, "Call session not found", CALL_ERRORS.SESSION_NOT_FOUND);
+
+  if (endedBy !== "system") {
+    const ownerId = endedBy === "rj" ? session.rjId : session.userId;
+    if (String(ownerId) !== String(actorId)) {
+      throw new ApiError(HTTP_STATUS.FORBIDDEN, "Not your call", CALL_ERRORS.NOT_A_PARTICIPANT);
+    }
+  }
+
   if (session.status !== "ongoing") return serializeSession(session);
 
+  stopCallBilling(sessionPublicId);
   const durationSecs = Math.max(0, Math.round((Date.now() - new Date(session.startedAt).getTime()) / 1000));
   const ended = await repo.endSession({ sessionId: session.id, rjId: session.rjId, durationSecs, endReason: reason });
+  // Someone else ended it between the read and the write — they notified both sides.
+  if (!ended) return serializeSession(await repo.findSessionByPublicId(sessionPublicId));
 
   io().to(`user:${session.userId}`).emit("call:ended", { sessionPublicId, endedBy, reason, durationSecs });
   io().to(`rj:${session.rjId}`).emit("call:ended", { sessionPublicId, endedBy, reason, durationSecs });
-await restoreRJAfterRinging(session.rjId);
+  await restoreRJAfterRinging(session.rjId);
   return serializeSession(ended, { durationSecs, endReason: reason });
+}
+
+// Run once at server start. Billing and ring timers live in memory, so any
+// call still open in the database has lost its timer: close it without
+// charging anything more.
+async function closeOrphanedCalls() {
+  const open = await repo.listOpenSessions();
+
+  for (const session of open) {
+    if (session.status === "ringing") {
+      await repo.endRingingSession(session.id, "missed", END_REASONS.SERVER_RESTART);
+      continue;
+    }
+
+    // Duration = the minutes actually billed; the real hang-up time is unknown.
+    const rate = session.coinRatePerMinute || 0;
+    const durationSecs = rate ? Math.floor(Number(session.coinsSpent) / rate) * 60 : 0;
+    await repo.endSession({ sessionId: session.id, rjId: session.rjId, durationSecs, endReason: END_REASONS.SERVER_RESTART });
+  }
+
+  return open.length;
 }
 
 // ---- Available RJs ----
@@ -687,9 +725,10 @@ async function adminForceEndCall(sessionPublicId) {
   if (!session) throw new ApiError(HTTP_STATUS.NOT_FOUND, "Call session not found", CALL_ERRORS.SESSION_NOT_FOUND);
   if (session.status !== "ongoing") return serializeAdminCall(session);
 
-  require("../../socket/callBilling.service").stopBilling(session.publicId);
+  stopCallBilling(session.publicId);
   const durationSecs = Math.max(0, Math.round((Date.now() - new Date(session.startedAt).getTime()) / 1000));
   const ended = await repo.adminForceEndSession({ sessionId: session.id, rjId: session.rjId, durationSecs });
+  if (!ended) return serializeAdminCall(await repo.findSessionByPublicId(sessionPublicId));
 
   io().to(`user:${session.userId}`).emit("call:ended", { sessionPublicId, endedBy: "admin", reason: END_REASONS.ADMIN_FORCE_END, durationSecs });
   io().to(`rj:${session.rjId}`).emit("call:ended", { sessionPublicId, endedBy: "admin", reason: END_REASONS.ADMIN_FORCE_END, durationSecs });
@@ -797,5 +836,5 @@ module.exports = {
   startDirectCall, acceptDirectCall, rejectDirectCall, cancelRingingCall, getActiveCall, endCall,
   matchAndCreateSession, listAvailableRJs, adminListCalls, adminGetCallDetail, adminForceEndCall,
   listUserCallHistory, listRJCallHistory, listUserRecentContacts, listRJRecentContacts,
-  listUserHistoryWithRJ, listRJHistoryWithUser, restoreRJAfterRinging,
+  listUserHistoryWithRJ, listRJHistoryWithUser, restoreRJAfterRinging, closeOrphanedCalls,
 };

@@ -53,10 +53,9 @@ function registerCallHandlers(io) {
 
     socket.on("call:hangup", async ({ sessionPublicId } = {}, ack) => {
       try {
-        billing.stopBilling(sessionPublicId);
         const reason = socket.identity.type === "rj" ? END_REASONS.RJ_HANGUP : END_REASONS.USER_HANGUP;
         const callsService = require("../modules/calls/calls.service");
-        const result = await callsService.endCall(sessionPublicId, socket.identity.type, reason);
+        const result = await callsService.endCall(sessionPublicId, socket.identity.type, reason, idFor(socket.identity));
         io.socketsLeave(roomFor(sessionPublicId));
         socket.activeCallSessionId = null;
         respond(ack, result);
@@ -69,9 +68,8 @@ function registerCallHandlers(io) {
 
       if (socket.activeCallSessionId) {
         try {
-          billing.stopBilling(socket.activeCallSessionId);
           const callsService = require("../modules/calls/calls.service");
-          await callsService.endCall(socket.activeCallSessionId, type, END_REASONS.DISCONNECTED);
+          await callsService.endCall(socket.activeCallSessionId, type, END_REASONS.DISCONNECTED, myId);
         } catch (err) { console.error(`call cleanup on disconnect failed:`, err.message); }
         return;
       }

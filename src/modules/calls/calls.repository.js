@@ -414,14 +414,19 @@ async function endRingingSession(sessionId, status, endReason) {
   });
 }
 
+// Ongoing -> completed. Conditional on the row still being 'ongoing', so two
+// simultaneous end requests can't both finish (and re-finish) the same call.
+// Returns null when the call was already over.
 async function endSession({ sessionId, rjId, durationSecs, endReason, quality }) {
   return prisma.$transaction(async (tx) => {
-    const session = await tx.rJCallSession.update({
-      where: { id: BigInt(sessionId) },
+    const { count } = await tx.rJCallSession.updateMany({
+      where: { id: BigInt(sessionId), status: "ongoing" },
       data: { status: "completed", endedAt: new Date(), durationSecs, endReason, ...(quality ? { quality } : {}) },
     });
+    if (count === 0) return null;
+
     await tx.rJ.update({ where: { id: BigInt(rjId) }, data: { status: "online", lastActiveAt: new Date() } });
-    return session;
+    return tx.rJCallSession.findUnique({ where: { id: BigInt(sessionId) } });
   });
 }
 
@@ -429,65 +434,65 @@ function markMissed(sessionId, endReason) {
   return prisma.rJCallSession.update({ where: { id: BigInt(sessionId) }, data: { status: "missed", endedAt: new Date(), endReason } });
 }
 
-function incrementSessionTotals(sessionId, { coinsSpentDelta, earningsAmountDelta }) {
-  return prisma.rJCallSession.update({
-    where: { id: BigInt(sessionId) },
-    data: { coinsSpent: { increment: coinsSpentDelta }, earningsAmount: { increment: earningsAmountDelta } },
-  });
+// Calls still open in the database. Used once at server start, when no timer
+// in memory can belong to any of them.
+function listOpenSessions() {
+  return prisma.rJCallSession.findMany({ where: { status: { in: ["ringing", "ongoing"] } } });
 }
 
 // ----------------------------------------------------------------------------
-// Billing — one tick of per-minute deduction/credit
+// Billing — one minute of a call, all or nothing
 // ----------------------------------------------------------------------------
 
-async function debitCallCoins({ userId, rate, sessionPublicId }) {
+// Debits the caller, credits the RJ's RINGS and updates the session totals in
+// ONE transaction. Rupees only enter RJWallet.balance when the RJ manually
+// converts rings (see rj/rings module).
+// Returns null (and charges nothing) if the call is no longer ongoing.
+async function chargeCallMinute(sessionId) {
   return prisma.$transaction(async (tx) => {
-    const wallet = await tx.userWallet.findUnique({ where: { userId: BigInt(userId) } });
+    // Row lock: an end request waits for this charge to finish, and a charge
+    // that starts after the call has ended matches no row.
+    const locked = await tx.$queryRaw`
+      SELECT id FROM rj_call_sessions
+      WHERE id = ${BigInt(sessionId)} AND status = 'ongoing'
+      FOR UPDATE
+    `;
+    if (locked.length === 0) return null;
+
+    const session = await tx.rJCallSession.findUnique({ where: { id: BigInt(sessionId) } });
+    const { userId, rjId, publicId } = session;
+    const coins = session.coinRatePerMinute;
+    const rings = session.rjEarnRatePerMinute;
+
+    const wallet = await tx.userWallet.findUnique({ where: { userId } });
     if (!wallet) throw new Error("WALLET_NOT_FOUND");
     if (wallet.isFrozen) throw new Error("WALLET_FROZEN");
 
     const affected = await tx.$executeRaw`
-      UPDATE user_wallets SET coins = coins - ${rate} WHERE user_id = ${BigInt(userId)} AND coins >= ${rate}
+      UPDATE user_wallets SET coins = coins - ${coins} WHERE user_id = ${userId} AND coins >= ${coins}
     `;
     if (affected === 0) throw new Error("INSUFFICIENT_COINS");
 
-    const updated = await tx.userWallet.findUnique({ where: { userId: BigInt(userId) } });
-
+    const userWallet = await tx.userWallet.findUnique({ where: { userId } });
     await tx.walletTransaction.create({
-      data: { userId: BigInt(userId), type: "debit", status: "completed", amount: 0, coins: rate, balanceAfter: updated.balance, description: "Call charge", referenceId: sessionPublicId },
+      data: { userId, type: "debit", status: "completed", amount: 0, coins, balanceAfter: userWallet.balance, description: "Call charge", referenceId: publicId },
     });
 
-    return updated;
-  });
-}
-
-// Every billing tick credits RINGS, not rupees — rupees only enter
-// RJWallet.balance when the RJ manually converts (see rj/rings module).
-// Flat rate regardless of call type, matching the legacy app's
-// FEMALE_EARN_RATE behavior (rjEarnRatePerMinute on the session IS that rate).
-async function creditRJRingEarning({ rjId, rings, sessionId }) {
-  return prisma.$transaction(async (tx) => {
-    const wallet = await tx.rJWallet.findUnique({ where: { rjId: BigInt(rjId) } });
-    if (!wallet) throw new Error("WALLET_NOT_FOUND");
-
-    const newRingsBalance = wallet.ringsBalance + BigInt(rings);
-    const updatedWallet = await tx.rJWallet.update({
-      where: { rjId: BigInt(rjId) },
-      data: { ringsBalance: newRingsBalance },
+    const rjWallet = await tx.rJWallet.upsert({
+      where: { rjId },
+      create: { rjId, ringsBalance: BigInt(rings) },
+      update: { ringsBalance: { increment: BigInt(rings) } },
     });
-
     await tx.rJRingTransaction.create({
-      data: {
-        rjId: BigInt(rjId),
-        type: "call_earning",
-        rings: BigInt(rings),
-        ringsBalanceAfter: updatedWallet.ringsBalance,
-        callSessionId: BigInt(sessionId),
-        description: "Call earning",
-      },
+      data: { rjId, type: "call_earning", rings: BigInt(rings), ringsBalanceAfter: rjWallet.ringsBalance, callSessionId: session.id, description: "Call earning" },
     });
 
-    return updatedWallet;
+    await tx.rJCallSession.update({
+      where: { id: session.id },
+      data: { coinsSpent: { increment: coins }, earningsAmount: { increment: rings } },
+    });
+
+    return { coins, rings, userWallet, rjWallet };
   });
 }
 
@@ -588,8 +593,8 @@ module.exports = {
   listAvailableRJsForDirect, findActiveSessionForUser, findActiveSessionForRJ,
   findActiveOrRingingSessionForUser, findActiveOrRingingSessionForRJ,
   findSessionByPublicId, findSessionById, createSession, createRingingSession,
-  acceptRingingSession, endRingingSession, endSession, markMissed, incrementSessionTotals,
-  debitCallCoins, creditRJRingEarning, adminListCalls, adminGetCallDetail, adminForceEndSession,
+  acceptRingingSession, endRingingSession, endSession, markMissed, listOpenSessions,
+  chargeCallMinute, adminListCalls, adminGetCallDetail, adminForceEndSession,
   listUserCallHistory, listRJCallHistory, listUserRecentContacts, listRJRecentContacts,
   listUserHistoryWithRJ, listRJHistoryWithUser,
 };

@@ -12,6 +12,8 @@
 // ever derived from a signature-verified token, so a socket can't impersonate another
 // user/RJ/admin by passing a different id in `auth`.
 const jwtUtil = require("../utils/jwt");
+const { prisma } = require("../config/database");
+const { isAccountBlocked } = require("../utils/userStatus.util");
 const { resolveActorType } = require("../utils/resolveActorType.util");
 
 async function identifyFromToken(token) {
@@ -30,6 +32,11 @@ async function identifyFromToken(token) {
     const userSecret = process.env.JWT_USER_ACCESS_SECRET || process.env.JWT_ACCESS_SECRET;
     const payload = jwtUtil.verify(token, userSecret);
     if (payload && payload.role === "user" && payload.userId) {
+      const user = await prisma.user.findUnique({
+        where: { id: BigInt(payload.userId) },
+        select: { status: true, deletedAt: true },
+      });
+      if (!user || user.deletedAt || isAccountBlocked(user)) return null;
       const actor = await resolveActorType(payload.userId);
       if (actor.type === "rj") {
         // Same account, but she has an RJ profile — for presence purposes this

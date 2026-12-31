@@ -37,6 +37,8 @@ const END_REASONS = {
   RJ_REJECTED: "rj_rejected",
   CALLER_CANCELLED: "caller_cancelled",
   RING_TIMEOUT: "ring_timeout",
+  BILLING_ERROR: "billing_error",
+  SERVER_RESTART: "server_restart",
 };
 
 const CALL_ERRORS = {

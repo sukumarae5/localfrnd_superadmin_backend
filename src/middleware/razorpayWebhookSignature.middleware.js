@@ -46,13 +46,6 @@ async function verifyRazorpayWebhookSignature(req, res, next) {
       .update(rawBody)
       .digest("hex");
 
-    console.log("========== RAZORPAY DEBUG ==========");
-    console.log("Received signature:", signature);
-    console.log("Expected signature:", expected);
-    console.log("Raw body length:", rawBody.length);
-    console.log("Raw body:", rawBody.toString("utf8"));
-    console.log("====================================");
-
     const signatureBuf = Buffer.from(signature, "hex");
     const expectedBuf = Buffer.from(expected, "hex");
 

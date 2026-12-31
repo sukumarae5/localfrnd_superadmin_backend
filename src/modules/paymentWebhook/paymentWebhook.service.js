@@ -2,7 +2,6 @@ const paymentsService = require("../payments/payments.service");
 const paymentLogsService = require("../paymentLogs/paymentLogs.service");
 const coinTransactionService = require("../coinTransaction/coinTransaction.service");
 const userPlanPurchaseService = require("../userPlanPurchase/userPlanPurchase.service");
-const { prisma } = require("../../config/database");
 
 // Razorpay payment methods -> this project's PaymentMethod enum
 // (upi | credit_card | wallet | other).
@@ -13,43 +12,19 @@ function mapPaymentMethod(razorpayMethod) {
   return "other";
 }
 
-async function isDuplicateEvent(eventId) {
-  if (!eventId) return false; // no event id header -- can't dedupe, process it
-
-  const existing = await prisma.paymentWebhookLog.findFirst({
-    where: { traceId: eventId, gateway: "razorpay" },
-  });
-
-  return !!existing;
-}
-
 /*
 Entry point called by the controller after signature verification has
 already passed. Always logs the raw payload first (even for events we
 end up ignoring), then dispatches based on event type.
 
-Deliberately does NOT throw on business-logic failures after logging --
-Razorpay will retry a webhook that receives a non-2xx response, and
-retrying something we've already recorded (but failed to fully process)
-just produces duplicate log noise. Failures are logged at level "error"
-for manual reconciliation instead.
+A temporary failure is re-thrown so the response is not 2xx and Razorpay
+delivers the event again. Redelivery is safe: a payment already marked
+success/refunded is skipped, and coins are claimed and credited in one
+transaction. A 400 (the payment doesn't match our order) can never succeed,
+so it is only logged for manual reconciliation.
 */
 async function handleRazorpayEvent({ payload, eventId, requestId, endpoint }) {
   const eventType = payload?.event || "unknown";
-
-  if (await isDuplicateEvent(eventId)) {
-    await paymentLogsService.recordEvent({
-      traceId: eventId,
-      requestId,
-      endpoint,
-      gateway: "razorpay",
-      eventType: `${eventType}.duplicate_ignored`,
-      level: "info",
-      rawPayload: payload,
-      paymentId: null,
-    });
-    return { status: "duplicate_ignored" };
-  }
 
   const paymentEntity = payload?.payload?.payment?.entity;
   const orderId = paymentEntity?.order_id;
@@ -118,7 +93,8 @@ async function handleRazorpayEvent({ payload, eventId, requestId, endpoint }) {
       rawPayload: { message: error.message, originalPayload: payload },
       paymentId: matchedPayment.id,
     });
-    return { status: "processing_error", error: error.message };
+    if (error.statusCode === 400) return { status: "processing_error" };
+    throw error;
   }
 }
 

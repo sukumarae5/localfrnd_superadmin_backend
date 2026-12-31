@@ -11,9 +11,16 @@ const router = express.Router();
 // Submitted by the male User's app post-call — swap `authenticate` for your
 // user-auth middleware if this needs a different auth chain than the rest
 // of this admin-facing router.
-router.post("/", validate(submitReviewSchema), controller.submit);
-
 router.use(authenticate);
+
+// Users rate calls through /rating/submit. This endpoint accepts any user id,
+// so it is for admins only.
+router.post(
+  "/",
+  requireRole(ADMIN_ROLES.SUPER_ADMIN, ADMIN_ROLES.ADMIN),
+  validate(submitReviewSchema),
+  controller.submit
+);
 
 // GET /api/rj-reviews?page=&limit=&search=&rating=&sentiment=&status=&dateFrom=&dateTo=
 router.get("/", validate(listQuerySchema, "query"), controller.list);

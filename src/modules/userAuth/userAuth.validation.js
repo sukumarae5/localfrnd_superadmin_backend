@@ -37,4 +37,8 @@ const logoutSchema = Joi.object({
   refreshToken: Joi.string().optional(),
 });
 
-module.exports = { sendOtpSchema, verifyOtpSchema, logoutSchema };
+const refreshSchema = Joi.object({
+  refreshToken: Joi.string().required(),
+});
+
+module.exports = { sendOtpSchema, verifyOtpSchema, logoutSchema, refreshSchema };

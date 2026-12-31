@@ -143,8 +143,19 @@ async function getCallMonitoring(rjId) {
 // NOTE: Mute/Listen are live-audio controls, not DB state — those go over
 // your Socket.io/calling-provider channel, not through this REST endpoint.
 async function forceEndCall(callSessionId) {
-  const updated = await repo.endCallSession(callSessionId);
-  await repo.logActivity(updated.rjId, "call_force_ended", "Call ended by admin");
+  // Same path as the call monitor's force-end, so billing stops and both
+  // sides are notified.
+  const callsRepo = require("../../calls/calls.repository");
+  const callsService = require("../../calls/calls.service");
+
+  const session = await callsRepo.findSessionById(callSessionId);
+  if (!session) throw new ApiError(HTTP_STATUS.NOT_FOUND, "Call session not found");
+
+  await callsService.adminForceEndCall(session.publicId);
+  const updated = await callsRepo.findSessionById(callSessionId);
+  if (session.status === "ongoing") {
+    await repo.logActivity(updated.rjId, "call_force_ended", "Call ended by admin");
+  }
   return { id: updated.id.toString(), status: updated.status, endedAt: updated.endedAt };
 }
 
