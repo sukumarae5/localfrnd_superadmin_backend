@@ -2,6 +2,7 @@
 // src/modules/calls/friendCall/friendCall.service.js
 
 const { prisma } = require("../../../config/database");
+const push = require("../../../services/push.service");
 const repository = require("./friendCall.repository");
 const blockService = require("../../blocks/block.service");
 const ApiError = require("../../../utils/apiError.util");
@@ -332,6 +333,8 @@ async function initiateFriendCall({ callerId, receiverId, callType }) {
   }
 
   scheduleRingTimeout(session.publicId);
+
+  push.sendIncomingCall(BigInt(receiverId), caller.fullName, callType, session.publicId, FRIEND_RING_TIMEOUT_MS);
 
   const payload = getSessionPayload(session);
 
