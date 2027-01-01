@@ -20,6 +20,7 @@
 // sticky sessions. Nothing below needs to change except adding the adapter.
 const { Server } = require("socket.io");
 const socketAuthMiddleware = require("./socketAuth.middleware");
+const { registerPendingCalls } = require("./pendingCalls");
 const { registerPresenceHandlers } = require("./presence.socket");
 const { registerCallHandlers } = require("./call.socket");
 const { registerChatHandlers } = require("./chat.socket");
@@ -58,6 +59,7 @@ function initSocket(httpServer) {
   registerCallHandlers(io);
   registerChatHandlers(io);
   registerFriendCallHandlers(io);
+  registerPendingCalls(io);
   registerAdminCallMonitor(io);
   registerAdminAlerts(io);
   

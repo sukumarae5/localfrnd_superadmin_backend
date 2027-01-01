@@ -1,5 +1,6 @@
 const repo = require("../modules/calls/calls.repository");
 const billing = require("./callBilling.service");
+const { DISCONNECT_GRACE_MS } = require("../modules/calls/calls.constants");
 const queue = require("./callQueue.util");
 const { END_REASONS } = require("../modules/calls/calls.constants");
 
@@ -20,6 +21,9 @@ async function assertParticipant(socket, sessionPublicId) {
   return isParticipant ? session : null;
 }
 
+const dropTimers = new Map(); // "<session>:<participant>" -> timeout
+const whoFor = (identity) => `${identity.type}:${identity.type === "rj" ? identity.rjId : identity.userId}`;
+
 function registerCallHandlers(io) {
   io.on("connection", (socket) => {
     socket.activeCallSessionId = null;
@@ -31,6 +35,12 @@ function registerCallHandlers(io) {
 
         socket.join(roomFor(sessionPublicId));
         socket.activeCallSessionId = sessionPublicId;
+
+        // Back within the grace period: keep the call and resume billing.
+        const who = whoFor(socket.identity);
+        clearTimeout(dropTimers.get(`${sessionPublicId}:${who}`));
+        dropTimers.delete(`${sessionPublicId}:${who}`);
+        billing.releaseBilling(sessionPublicId, who);
         respond(ack, { joined: true, sessionPublicId });
 
         const room = io.sockets.adapter.rooms.get(roomFor(sessionPublicId));
@@ -51,6 +61,13 @@ function registerCallHandlers(io) {
       socket.to(roomFor(sessionPublicId)).emit("call:ice-candidate", { candidate, from: socket.identity.type });
     });
 
+    // Mic / camera / face state, shown to the other person.
+    socket.on("call:media-status", ({ sessionPublicId, kind, value } = {}) => {
+      if (!socket.rooms.has(roomFor(sessionPublicId))) return;
+      if (!["mic", "camera", "face"].includes(kind)) return;
+      socket.to(roomFor(sessionPublicId)).emit("call:media-status", { kind, value: Boolean(value) });
+    });
+
     socket.on("call:hangup", async ({ sessionPublicId } = {}, ack) => {
       try {
         const reason = socket.identity.type === "rj" ? END_REASONS.RJ_HANGUP : END_REASONS.USER_HANGUP;
@@ -67,10 +84,27 @@ function registerCallHandlers(io) {
       const myId = idFor(socket.identity);
 
       if (socket.activeCallSessionId) {
-        try {
-          const callsService = require("../modules/calls/calls.service");
-          await callsService.endCall(socket.activeCallSessionId, type, END_REASONS.DISCONNECTED, myId);
-        } catch (err) { console.error(`call cleanup on disconnect failed:`, err.message); }
+        const sessionPublicId = socket.activeCallSessionId;
+        const who = whoFor(socket.identity);
+
+        // The same person may already be back on a new socket.
+        const members = io.sockets.adapter.rooms.get(roomFor(sessionPublicId)) || [];
+        const stillHere = [...members].some((id) => {
+          const other = io.sockets.sockets.get(id);
+          return other && whoFor(other.identity) === who;
+        });
+        if (stillHere) return;
+
+        const key = `${sessionPublicId}:${who}`;
+        billing.holdBilling(sessionPublicId, who);
+        clearTimeout(dropTimers.get(key));
+        dropTimers.set(key, setTimeout(async () => {
+          dropTimers.delete(key);
+          try {
+            const callsService = require("../modules/calls/calls.service");
+            await callsService.endCall(sessionPublicId, type, END_REASONS.DISCONNECTED, myId);
+          } catch (err) { console.error(`call cleanup on disconnect failed:`, err.message); }
+        }, DISCONNECT_GRACE_MS));
         return;
       }
 

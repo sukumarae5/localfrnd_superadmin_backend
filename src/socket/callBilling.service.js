@@ -58,6 +58,20 @@ async function billOneTick(io, session, state) {
   });
 }
 
+function holdBilling(sessionPublicId, who) {
+  activeTimers.get(sessionPublicId)?.holds.add(who);
+}
+
+function releaseBilling(sessionPublicId, who) {
+  const state = activeTimers.get(sessionPublicId);
+  if (!state) return;
+  state.holds.delete(who);
+  if (state.holds.size === 0 && state.due) {
+    state.due = false;
+    state.run();
+  }
+}
+
 function stopBilling(sessionPublicId) {
   const state = activeTimers.get(sessionPublicId);
 
@@ -82,6 +96,8 @@ function startBilling(io, session) {
     intervalTimer: null,
     inFlight: false,
     failures: 0,
+    holds: new Set(), // participants currently disconnected
+    due: false, // a charge was postponed by a hold
   };
 
   activeTimers.set(session.publicId, state);
@@ -89,6 +105,12 @@ function startBilling(io, session) {
   async function runBillingTick() {
     if (state.inFlight) return;
     if (activeTimers.get(session.publicId) !== state) return;
+
+    // Don't charge while someone is disconnected. Charged if they come back.
+    if (state.holds.size > 0) {
+      state.due = true;
+      return;
+    }
 
     state.inFlight = true;
 
@@ -103,6 +125,8 @@ function startBilling(io, session) {
       state.inFlight = false;
     }
   }
+
+  state.run = runBillingTick;
 
   // First charge at 3 seconds.
   state.initialTimer = setTimeout(async () => {
@@ -122,4 +146,6 @@ function startBilling(io, session) {
 module.exports = {
   startBilling,
   stopBilling,
+  holdBilling,
+  releaseBilling,
 };

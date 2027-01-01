@@ -4,6 +4,8 @@
 // Socket emission is the caller's job (friends.service.js, chat.socket.js),
 // same separation the reference app used: this module never touches `io`.
 const repo = require("./notification.repository");
+const push = require("../../services/push.service");
+const { prisma } = require("../../config/database");
 const { NOTIFICATION_TYPES } = require("./notification.constants");
 
 function serializeNotification(n) {
@@ -29,7 +31,18 @@ function serializeNotification(n) {
 }
 
 async function createNotification(senderId, receiverId, type, message) {
-  return repo.create(senderId, receiverId, type, message);
+  const notification = await repo.create(senderId, receiverId, type, message);
+  // Not awaited: a slow or failed push must not delay the chat or friend request.
+  pushNotification(senderId, receiverId, message).catch((err) => console.error("Push failed:", err.message));
+  return notification;
+}
+
+async function pushNotification(senderId, receiverId, message) {
+  if (!push.isPushEnabled()) return;
+  const sender = senderId
+    ? await prisma.user.findUnique({ where: { id: BigInt(senderId) }, select: { fullName: true } })
+    : null;
+  await push.sendToUser(BigInt(receiverId), sender?.fullName || "Local Frnd", message);
 }
 
 async function listNotifications(userId, query) {

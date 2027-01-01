@@ -1,5 +1,7 @@
 const ApiError = require("../../utils/apiError.util");
 const { HTTP_STATUS } = require("../../constants");
+const push = require("../../services/push.service");
+const { prisma } = require("../../config/database");
 const repo = require("./calls.repository");
 const queue = require("../../socket/callQueue.util");
 const {
@@ -455,6 +457,11 @@ async function startDirectCall(userId, rjId, callType) {
     });
 
     armRingTimeout(session.publicId, session.id, rjId, userId);
+
+    prisma.rJ
+      .findUnique({ where: { id: BigInt(rjId) }, select: { userId: true } })
+      .then((rj) => rj && push.sendIncomingCall(rj.userId, user.fullName, callType, session.publicId, DIRECT_CALL_RING_TIMEOUT_MS))
+      .catch((err) => console.error("Call push failed:", err.message));
 
     return serializeSession(session, { status: "ringing" });
   });

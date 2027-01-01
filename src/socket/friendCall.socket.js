@@ -301,6 +301,12 @@ function registerFriendCallHandlers(io) {
       });
     };
 
+    socket.on("friend-call:media-status", ({ sessionId, kind, value } = {}) => {
+      if (!sessionId || !socket.rooms.has(friendRoom(sessionId))) return;
+      if (!["mic", "camera", "face"].includes(kind)) return;
+      socket.to(friendRoom(sessionId)).emit("friend-call:media-status", { sessionId, kind, value: Boolean(value) });
+    });
+
     relay("friend-call:offer", "sdp");
     relay("friend-call:answer", "sdp");
     relay("friend-call:ice-candidate", "candidate");
