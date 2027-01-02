@@ -20,9 +20,6 @@ router.use(authenticateUser);
 // GET /api/user/profile
 router.get("/", controller.getMe);
 
-// GET /api/user/profile/:id
-router.get("/:id", controller.getPublicProfile);
-
 // PUT /api/user/profile
 router.put("/", validate(updateUserSchema), controller.updateMe);
 
@@ -77,5 +74,9 @@ router.get("/locations/cities", (req, res) => {
   res.status(HTTP_STATUS.OK).json(new ApiResponse(HTTP_STATUS.OK, { cities }, "Cities fetched"));
 });
 
+
+// GET /api/user/profile/:id
+// Keep this LAST: "/:id" also matches paths like "/languages"
+router.get("/:id", controller.getPublicProfile);
 
 module.exports = router;
