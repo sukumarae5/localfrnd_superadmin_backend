@@ -18,7 +18,6 @@ const uploadAvatar = asyncHandler(async (req, res) => {
   console.log("========== AVATAR UPLOAD ==========");
   console.log("req.file:", req.file);
   console.log("req.files:", req.files);
-  console.log("req.body:", req.body);
 
   const profile = await service.uploadCustomAvatar(
     req.user.id,

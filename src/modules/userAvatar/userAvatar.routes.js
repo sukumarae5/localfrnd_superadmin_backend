@@ -15,7 +15,6 @@ router.post(
   "/profile/avatar/upload",
   (req, res, next) => {
     console.log("========== REQUEST ==========");
-    console.log("content-type:", req.headers["content-type"]);
     next();
   },
   upload.single("avatar"),

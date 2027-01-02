@@ -30,7 +30,6 @@ const generateUniqueDisplayCode = async () => {
 
 const createUser = async (mobileCountryCode, mobileNumber) => {
   try {
-    console.log("Creating user in database...");
 
     const displayCode = await generateUniqueDisplayCode();
 
@@ -44,7 +43,6 @@ const createUser = async (mobileCountryCode, mobileNumber) => {
       },
     });
 
-    console.log("User created:", user);
 
     return user;
   } catch (err) {

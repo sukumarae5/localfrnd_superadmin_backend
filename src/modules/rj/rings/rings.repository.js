@@ -1,4 +1,5 @@
 // src/modules/rj/rings/rings.repository.js
+const { lockRJWallet } = require("../../../utils/walletLock.util");
 const { prisma } = require("../../../config/database");
 const { generateConversionCode, DEFAULT_CONVERSION_RATE, DEFAULT_MIN_CONVERTIBLE_RINGS } = require("./rings.constants");
 
@@ -73,6 +74,7 @@ async function convertRings(rjId, rings) {
       throw new Error(`MIN_RINGS_REQUIRED:${minConvertibleRings}`);
     }
 
+    await lockRJWallet(tx, rjId);
     const wallet = await tx.rJWallet.findUnique({ where: { rjId: BigInt(rjId) } });
     if (!wallet) throw new Error("RJ_WALLET_NOT_FOUND");
     if (wallet.ringsBalance < BigInt(rings)) throw new Error("INSUFFICIENT_RINGS_BALANCE");
