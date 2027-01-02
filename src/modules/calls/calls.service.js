@@ -537,7 +537,7 @@ async function acceptDirectCall(rjId, sessionPublicId) {
 
   io().to(`user:${session.userId}`).emit("call:matched", {
     sessionPublicId, callType: session.callType, callMode: session.callMode,
-    peer: { role: "rj", id: String(rjId), name: rj?.user?.fullName || null, avatarUrl: rj?.user?.avatarUrl || null },
+    peer: { role: "rj", id: String(rjId), userId: rj ? String(rj.userId) : null, name: rj?.user?.fullName || null, avatarUrl: rj?.user?.avatarUrl || null },
   });
   io().to(`rj:${rjId}`).emit("call:matched", {
     sessionPublicId, callType: session.callType, callMode: session.callMode,
@@ -589,7 +589,7 @@ async function matchAndCreateSession({ rjId, userId, callType, callMode }) {
 
   io().to(`user:${userId}`).emit("call:matched", {
     sessionPublicId: session.publicId, callType, callMode,
-    peer: { role: "rj", id: String(rjId), name: rj?.user?.fullName || null, avatarUrl: rj?.user?.avatarUrl || null },
+    peer: { role: "rj", id: String(rjId), userId: rj ? String(rj.userId) : null, name: rj?.user?.fullName || null, avatarUrl: rj?.user?.avatarUrl || null },
   });
   io().to(`rj:${rjId}`).emit("call:matched", {
     sessionPublicId: session.publicId, callType, callMode,

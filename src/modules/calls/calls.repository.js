@@ -82,7 +82,7 @@ function findUserLocation(userId) {
 function findRJBasic(rjId) {
   return prisma.rJ.findUnique({
     where: { id: BigInt(rjId) },
-    select: { id: true, status: true, user: { select: { fullName: true, avatarUrl: true } } },
+    select: { id: true, userId: true, status: true, user: { select: { fullName: true, avatarUrl: true } } },
   });
 }
 
