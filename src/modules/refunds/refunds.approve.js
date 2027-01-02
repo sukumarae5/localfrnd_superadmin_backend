@@ -1,4 +1,5 @@
 // Approving a refund: take back the coins bought, then return the money.
+const { lockUserWallet } = require("../../utils/walletLock.util");
 const axios = require("axios");
 const { prisma } = require("../../config/database");
 const ApiError = require("../../utils/apiError.util");
@@ -65,6 +66,7 @@ async function approveRefund(id, { approvedAmount, resolutionNote, moneyBack }, 
     }
 
     // The recharge added the amount to `balance`, so reverse that too.
+    await lockUserWallet(tx, payment.userId);
     const wallet = await tx.userWallet.findUnique({ where: { userId: payment.userId } });
     const balance = Math.max(0, Number(wallet.balance) - amount);
     await tx.userWallet.update({ where: { userId: payment.userId }, data: { balance } });

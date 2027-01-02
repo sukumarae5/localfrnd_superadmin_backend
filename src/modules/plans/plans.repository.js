@@ -1,3 +1,4 @@
+const { lockUserWallet } = require("../../utils/walletLock.util");
 const { prisma } = require("../../config/database");
 
 const planListSelect = {
@@ -356,6 +357,7 @@ async function recordPurchase({
       data: { currentSubscriptionId: plan.id },
     });
 
+    await lockUserWallet(tx, userId);
     const wallet = await tx.userWallet.findUnique({ where: { userId: BigInt(userId) } });
     if (!wallet) throw new Error("WALLET_NOT_FOUND");
 
@@ -421,10 +423,12 @@ async function refundPurchase(subscriptionId, adminId) {
     if (!sub) throw new Error("PURCHASE_NOT_FOUND");
     if (sub.isRefunded) throw new Error("ALREADY_REFUNDED");
 
-    const updated = await tx.userSubscription.update({
-      where: { id: BigInt(subscriptionId) },
+    const claimed = await tx.userSubscription.updateMany({
+      where: { id: sub.id, isRefunded: false },
       data: { isRefunded: true, refundedAt: new Date() },
     });
+    if (claimed.count !== 1) throw new Error("ALREADY_REFUNDED");
+    const updated = await tx.userSubscription.findUnique({ where: { id: sub.id } });
 
     if (sub.pricePaid) {
       await tx.subscriptionPlan.update({
@@ -435,6 +439,7 @@ async function refundPurchase(subscriptionId, adminId) {
         },
       });
 
+      await lockUserWallet(tx, sub.userId);
       const wallet = await tx.userWallet.findUnique({ where: { userId: sub.userId } });
       if (wallet) {
         const newBalance = Math.max(0, Number(wallet.balance) - Number(sub.pricePaid));

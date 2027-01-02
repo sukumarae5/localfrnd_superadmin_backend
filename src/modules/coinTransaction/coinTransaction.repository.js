@@ -1,3 +1,4 @@
+const { lockUserWallet } = require("../../utils/walletLock.util");
 const { prisma } = require("../../config/database");
 
 function buildWhere({ userId, coinPackageId, type, status }) {
@@ -177,6 +178,7 @@ async function completePurchase({
   paymentMethod,
 }) {
   return prisma.$transaction(async (tx) => {
+    await lockUserWallet(tx, userId);
     const wallet = await tx.userWallet.findUnique({
       where: {
         userId: BigInt(userId),

@@ -1,3 +1,4 @@
+const { lockUserWallet } = require("../../utils/walletLock.util");
 const { prisma } = require("../../config/database");
 
 function buildWalletWhere({ search, minBalance, paymentMethod }) {
@@ -89,6 +90,7 @@ function listTransactions({ userId, page, limit }) {
 // ledger row are always written together — never one without the other.
 async function applyTransaction({ userId, type, amount, coins, paymentMethod, description, referenceId, initiatedById }) {
   return prisma.$transaction(async (tx) => {
+    await lockUserWallet(tx, userId);
     const wallet = await tx.userWallet.findUnique({
   where: {
     userId: BigInt(userId),

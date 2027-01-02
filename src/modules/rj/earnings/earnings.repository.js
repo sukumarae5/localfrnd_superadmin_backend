@@ -1,4 +1,5 @@
 // src/modules/rj/earnings/earnings.repository.js
+const { lockRJWallet } = require("../../../utils/walletLock.util");
 const { prisma } = require("../../../config/database");
 
 // These three are what actually add to an RJ's earnings ledger.
@@ -178,6 +179,7 @@ async function getSourceMix(rjId) {
 // are always written together, same pattern as wallet.repository.js.
 async function applyWalletTransaction({ rjId, type, amount, description, callSessionId, initiatedById }) {
   return prisma.$transaction(async (tx) => {
+    await lockRJWallet(tx, rjId);
     const wallet = await tx.rJWallet.findUnique({ where: { rjId: BigInt(rjId) } });
     if (!wallet) throw new Error("WALLET_NOT_FOUND");
 
